@@ -2093,6 +2093,7 @@ class ConvDeltaBlock(nn.Module):
             with torch.no_grad():
                 self.stats = torch.stack([-torch.log((-loga.detach().float()).clamp_min(1e-12)).mean((0, 1)),
                                           beta.detach().float().mean((0, 1))])
+                self.tau_hi = -1.0 / loga.detach().float().amax((0, 1))   # each head's largest tau
         return q, k, v, beta, loga
 
     def _tau_l2(self, loga):
@@ -7314,8 +7315,10 @@ def _mem_lines(step):
         w = b.tau or (-b.lam.detach().float()).exp().tolist()   # (--cd_tau: the fixed windows)
         lt, be = b.stats.tolist()
         hi = ''
-        if args.tau_l2 and getattr(b, 'tau_hi', None) is not None:   # --tau_l2: each head's largest tau, the penalty
-            hi = ' max' + ''.join(' ' + _kfmt(x) for x in b.tau_hi.tolist()) + f' L2 {float(b.tau_pen):.2e}'
+        if getattr(b, 'tau_hi', None) is not None:   # each head's largest tau (--tau_l2: and the penalty)
+            hi = ' max' + ''.join(' ' + _kfmt(x) for x in b.tau_hi.tolist())
+            if args.tau_l2 and getattr(b, 'tau_pen', None) is not None:
+                hi += f' L2 {float(b.tau_pen):.2e}'
         _emit(f'MEM step {step:10} block {bi:2} w' + ''.join(f'{x:6.0f}' for x in w) +   # fixed widths: columns align
               ' tau' + ''.join(' ' + _kfmt(math.exp(x)) for x in lt) +
               ' beta' + ''.join(f'{x:5.2f}' for x in be) + S_ + hi)
