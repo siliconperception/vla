@@ -348,6 +348,23 @@ parser.add_argument('--tau_l2', default=0.0, type=float, metavar='LAMBDA',
                          '(2 LAMBDA tau^2 per e-fold) grows with the window, so it reins in runaway windows and '
                          'hardly touches short ones. Without --cd_band the windows are unbounded: start them short '
                          'with --cd_windows (e.g. 1:16). Training only; the MEM lines give each head\'s largest tau')
+parser.add_argument('--tau_pl', default=0.0, type=float, metavar='LAMBDA',
+                    help='--convdelta: pull the distribution of every token\'s decay window tau = -1/log a (after the '
+                         'gate) toward a target (--tau_pl_shape): a share P0 below TMIN, of any shape (windows '
+                         'wiped within a tick), and the rest a power law with a smooth cutoff, p(tau) ~ tau^-b '
+                         'exp(-tau/TMAX), above it. LAMBDA x KL(q || target) per block, averaged over the blocks, '
+                         'added to the training loss: KL = pi log(pi/P0) + (1-pi) log((1-pi)/(1-P0)) + (1-pi) '
+                         '(E[(b-1) log tau + tau/TMAX] - H + log Z), pi the share below TMIN (a smooth edge), the '
+                         'mean over every token above (it pulls runaway windows in, linearly in tau), H the entropy '
+                         'of a Gaussian-kernel histogram of log tau on a strided subsample. Every term is smooth; '
+                         'applied as a gradient on log a in backward (survives the block checkpoint). MEM lines '
+                         'add the KL estimate (PL, nats). Training only')
+parser.add_argument('--tau_pl_shape', default='1.35,1,7850,0.6', metavar='B,TMIN,TMAX,P0',
+                    help='--tau_pl: the target. Defaults measured: b 1.35 and P0 0.6 from the held-out tau '
+                         'distributions of v667 (penalty 1.355, 0.593) and v671 (none, 1.348, 0.605), fitted above '
+                         '1 tick; TMIN one token; TMAX 7850, the 99th percentile FineWeb-Edu document length '
+                         '(pythia tokens), beyond which, with a reset at each document start, a longer window '
+                         'makes no difference')
 parser.add_argument('--tau_l2_ref', default=1024.0, type=float, metavar='TICKS',
                     help='--tau_l2: the window that costs LAMBDA (a head held there: LAMBDA / (blocks x heads))')
 parser.add_argument('--cd_qkv_conv', default=None, metavar='SxSxT',
@@ -1728,6 +1745,72 @@ class _TauL2(torch.autograd.Function):
         tau = -1.0 / loga.float().clamp_max(-1e-6)
         return g + (ctx.c * 2.0 * tau ** 3).to(g.dtype), None
 
+_PL_NB = 48                          # --tau_pl: histogram bins over log tau
+
+
+def _pl_shape():
+    v = [float(x) for x in str(args.tau_pl_shape).split(',')]
+    if len(v) != 4 or not (0 < v[1] < v[2] and 0 <= v[3] < 1):
+        raise SystemExit(f'--tau_pl_shape {args.tau_pl_shape}: B,TMIN,TMAX,P0 with 0 < TMIN < TMAX, 0 <= P0 < 1')
+    return tuple(v)
+
+
+def _pl_u(loga):
+    """log tau = -log(-log a), in float64; the 1e-30 keeps it finite (smoothly) if log a reaches 0."""
+    return -torch.log(-loga.double() + 1e-30)
+
+
+def _pl_grid(tmin, tmax, dtype=torch.float64, device=None):
+    """Bin centres over log tau, log TMIN - 1 .. log TMAX + 2, and the bin width (also the width of
+    the smooth TMIN edge)."""
+    c = torch.linspace(math.log(tmin) - 1, math.log(tmax) + 2, _PL_NB, dtype=dtype, device=device)
+    return c, float(c[1] - c[0])
+
+
+def _pl_logz(b, tmin, tmax):
+    """log of the power law's normalizer over log tau above the smooth TMIN edge (numerically)."""
+    _, w = _pl_grid(tmin, tmax)
+    u = torch.linspace(math.log(tmin) - 12, math.log(tmax) + 6, 40001, dtype=torch.float64)
+    lp = torch.nn.functional.logsigmoid((u - math.log(tmin)) / w) - (b - 1) * u - torch.exp(u) / tmax
+    return float(torch.logsumexp(lp, 0) + math.log(float(u[1] - u[0])))
+
+
+def _pl_kl(u, shape, stride, logz):
+    """--tau_pl: KL(q || p) of the windows u = log tau [n] (float64) from the target p: a share P0
+    below TMIN (any shape: a free bin) and 1 - P0 as tau^-b exp(-tau/TMAX) above it. With pi the
+    share below (smooth edge): KL = pi log(pi/P0) + (1-pi) log((1-pi)/(1-P0)) + (1-pi) KL_above,
+    KL_above = E[(b-1) u + tau/TMAX] + log Z - H, the mean over every token above, H the entropy
+    of a Gaussian-kernel histogram of every stride-th token's u (plus log bin width)."""
+    b, tmin, tmax, p0 = shape
+    c, w = _pl_grid(tmin, tmax, u.dtype, u.device)
+    m = torch.sigmoid((u - math.log(tmin)) / w)                        # membership of tau >= TMIN
+    pi = 1 - m.mean()
+    ce = (m * ((b - 1) * u + torch.exp(u) / tmax)).sum() / (m.sum() + 1e-30)
+    us, ms, cf = u[::stride].float(), m[::stride].float(), c.float()     # float32: the [n, bins] kernel
+    k = (ms[:, None] * torch.exp(-0.5 * ((us[:, None] - cf[None, :]) / w) ** 2)).sum(0).double()
+    q = k / (k.sum() + 1e-30)
+    H = -(q * torch.log(q + 1e-12)).sum() + math.log(w)
+    kb = (pi * torch.log((pi + 1e-12) / p0) if p0 > 0 else 0) + (1 - pi) * torch.log((1 - pi + 1e-12) / (1 - p0))
+    return kb + (1 - pi) * (ce + logz - H)
+
+
+class _TauPL(torch.autograd.Function):
+    """--tau_pl: identity on log a; backward adds c x d/d(log a) of _pl_kl (u = log tau,
+    du/d(log a) = tau)."""
+    @staticmethod
+    def forward(ctx, loga, c, shape, stride, logz):
+        ctx.save_for_backward(loga)
+        ctx.c, ctx.shape, ctx.stride, ctx.logz = c, shape, stride, logz
+        return loga.view_as(loga)
+
+    @staticmethod
+    def backward(ctx, g):
+        loga, = ctx.saved_tensors
+        with torch.enable_grad():
+            u = _pl_u(loga).reshape(-1).detach().requires_grad_(True)
+            gu, = torch.autograd.grad(_pl_kl(u, ctx.shape, ctx.stride, ctx.logz), u)
+        return g + (ctx.c * gu * torch.exp(u.detach())).view_as(loga).to(g.dtype), None, None, None, None
+
 def _delta_scan(q, k, v, beta, loga, reset, S0, chunk=64, grid=None, ckpt=True):
     """--convdelta: the gated delta rule over a sequence, chunkwise in parallel.
     q, k [N, T, dk] (L2-normalized), v [N, T, dv], beta, loga [N, T] (write strength, log decay),
@@ -2089,6 +2172,8 @@ class ConvDeltaBlock(nn.Module):
             loga = -self.lam.exp() * 2 * torch.sigmoid(ga)
         if self.training and args.tau_l2 and loga.requires_grad:
             loga = self._tau_l2(loga)
+        if self.training and args.tau_pl and loga.requires_grad:
+            loga = self._tau_pl(loga)
         if self.training:            # for the STEP line's tau, beta and the MEM lines
             with torch.no_grad():
                 self.stats = torch.stack([-torch.log((-loga.detach().float()).clamp_min(1e-12)).mean((0, 1)),
@@ -2106,6 +2191,21 @@ class ConvDeltaBlock(nn.Module):
             self.tau_pen = ((tau / args.tau_l2_ref) ** 2).mean()
             self.tau_hi = tau.flatten(0, -2).amax(0)
         return _TauL2.apply(loga, coef / (args.tau_l2_ref ** 2 * loga.numel()))
+
+    def _tau_pl(self, loga):
+        """--tau_pl: loga unchanged, the KL's gradient added in backward. Records the KL estimate
+        (nats) for the MEM lines."""
+        shape = _pl_shape()
+        n, PH = loga.numel(), loga.shape[-1] * (loga.shape[-2] if loga.dim() > 1 else 1)
+        stride = max(1, n // 65536)
+        while math.gcd(stride, PH) != 1:   # every head and grid position sampled
+            stride += 1
+        if getattr(self, '_pl_z', None) is None:
+            self._pl_z = _pl_logz(*shape[:3])
+        with torch.no_grad():
+            self.tau_pl_kl = float(_pl_kl(_pl_u(loga.detach()).reshape(-1), shape, stride, self._pl_z))
+        coef = args.tau_pl / max(1, int(args.convdelta or 1))         # the blocks' mean
+        return _TauPL.apply(loga, coef, shape, stride, self._pl_z)
 
     def _read_out(self, o, M):
         """o [M, P, H (+ F), d] -> the block's addend [M, C, S, S]."""
@@ -7319,6 +7419,8 @@ def _mem_lines(step):
             hi = ' max' + ''.join(' ' + _kfmt(x) for x in b.tau_hi.tolist())
             if args.tau_l2 and getattr(b, 'tau_pen', None) is not None:
                 hi += f' L2 {float(b.tau_pen):.2e}'
+            if args.tau_pl and getattr(b, 'tau_pl_kl', None) is not None:
+                hi += f' PL {b.tau_pl_kl:.3f}'
         _emit(f'MEM step {step:10} block {bi:2} w' + ''.join(f'{x:6.0f}' for x in w) +   # fixed widths: columns align
               ' tau' + ''.join(' ' + _kfmt(math.exp(x)) for x in lt) +
               ' beta' + ''.join(f'{x:5.2f}' for x in be) + S_ + hi)
