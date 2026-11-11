@@ -725,6 +725,16 @@ parser.add_argument('--eval_gen_len', default=96, type=int, metavar='C', help='c
 parser.add_argument('--eval_cloze', default=0,    type=int, metavar='N',
                     help='EVALC on N Story Cloze stories (xstory_cloze en): share where the '
                          'right ending costs fewer nats than the wrong one after the 4-sentence story')
+parser.add_argument('--eval_babylm', default=0,   type=int, metavar='K',
+                    help='EVALBL at every K-th eval (0 = off): the BabyLM 2026 zero-shot fast eval, scored as the '
+                         'official pipeline (babylm/evaluation-pipeline-2025) scores a causal LM: each candidate '
+                         'from a zero state (<NUL> first), its summed log probability over the completion tokens, '
+                         'the highest wins, accuracy macro-averaged over each task\'s UIDs. BLiMP (67 paradigms, by '
+                         'field), the BLiMP supplement (5), EWoK (11 domains: P(target 1 | context 1) against '
+                         'P(target 2 | context 1)) and entity tracking (by number of operations), on the first '
+                         '--weight_ema average (live weights without one). About 2 min on the GPU. Data: BabyLM-community/BabyLM-2026-Strict-Evals in the HF '
+                         'cache; EWoK unzipped (its zip\'s password is in the pipeline README) to '
+                         '$VLA_DATA/babylm2026_evals')
 parser.add_argument('--eval_pairs', default=0,    type=int, metavar='N',
                     help='EVALM (every eval): minimal pairs, each sentence read '
                          'from a zero state; share '
@@ -7352,6 +7362,179 @@ def _pairs_eval(step):
     _emit(f'EVALM step {step:10} ' + ' | '.join(out) + f' | wall {time.time() - t0:.1f}s')
 
 
+_bl_tasks = {}               # EVALBL: task -> [(uid, group, [(ids, k), ...])], candidate 0 the right one
+_BL_EWOK = {'agent-properties': 'agent', 'material-dynamics': 'matdyn', 'material-properties': 'matprop',
+            'physical-dynamics': 'physdyn', 'physical-interactions': 'physint', 'physical-relations': 'physrel',
+            'quantitative-properties': 'quant', 'social-interactions': 'socint', 'social-properties': 'socprop',
+            'social-relations': 'socrel', 'spatial-relations': 'spatial'}
+_BL_SUPP = {'hypernym': 'hypernym', 'qa_congruence_easy': 'qa_easy', 'qa_congruence_tricky': 'qa_tricky',
+            'subject_aux_inversion': 'sai', 'turn_taking': 'turns'}
+
+
+def _bl_cand(sentence, completion):
+    """A candidate as (ids with <NUL> first, k): its log probability sums the targets ids[k+1:],
+    the tokens that overlap the completion (the sentence's last len(completion) characters)."""
+    cut = len(sentence) - len(completion)
+    if isinstance(_tokenizer, HFTokenizer):
+        enc = _tokenizer.tok(sentence, add_special_tokens=False, return_offsets_mapping=True)
+        ids, offs = enc['input_ids'], enc['offset_mapping']
+        k = next((i for i, (a, b) in enumerate(offs) if b > cut), len(ids))
+    else:
+        ids = _tokenizer.encode(sentence)
+        k = len(_tokenizer.encode(sentence[:cut])) if cut else 0
+    return [_NULL] + ids, k
+
+
+def _bl_load():
+    import json as _json
+    snap = sorted(glob.glob(os.environ.get('HF_HOME', _DATA + '/huggingface') +
+                            '/hub/datasets--BabyLM-community--BabyLM-2026-Strict-Evals/snapshots/*/evaluation_data/fast_eval'))
+    if not snap:
+        raise RuntimeError('BabyLM-community/BabyLM-2026-Strict-Evals is not in the HF cache')
+    root = snap[-1]
+    rows = lambda f: [_json.loads(l) for l in open(f) if l.strip()]
+    T = {}
+    T['blimp'] = [(d['UID'], d['field'].replace('syntax_semantics', 'syntax/semantics'),
+                   [_bl_cand(d['sentence_good'], d['sentence_good']), _bl_cand(d['sentence_bad'], d['sentence_bad'])])
+                  for f in sorted(glob.glob(root + '/blimp_fast/*.jsonl')) for d in rows(f)]
+    T['supplement'] = [(os.path.basename(f)[:-6], None,
+                        [_bl_cand(d['sentence_good'], d['sentence_good']), _bl_cand(d['sentence_bad'], d['sentence_bad'])])
+                       for f in sorted(glob.glob(root + '/supplement_fast/*.jsonl')) for d in rows(f)]
+    ew = sorted(glob.glob(_DATA + '/babylm2026_evals/evaluation_data/fast_eval/ewok_fast/*.jsonl'))
+    if ew:
+        T['ewok'] = [(d['Domain'], None, [_bl_cand(d['Context1'] + ' ' + d['Target1'], ' ' + d['Target1']),
+                                          _bl_cand(d['Context1'] + ' ' + d['Target2'], ' ' + d['Target2'])])
+                     for f in ew for d in rows(f)]
+    T['entity'] = [(f'ops{d["numops"]}', None, [_bl_cand(d['input_prefix'] + o, o) for o in d['options']])
+                   for f in sorted(glob.glob(root + '/entity_tracking_fast/*.jsonl')) for d in rows(f)]
+    _bl_tasks.update(T)
+    print('--eval_babylm: ' + ', '.join(f'{k} {len(v)}' for k, v in T.items()) +
+          ('' if ew else ' (EWoK not unzipped: skipped)'), flush=True)
+
+
+def _bl_nats(cands, B=64, W=32):
+    """Summed nats of each candidate's completion tokens, each from a zero state. Candidates that
+    share their unscored prefix (entity tracking's box list, EWoK's context) share its state: the
+    prefixes run once, left-padded with a reset at each one's first token so they all end on the
+    same tick, then the state is copied to each candidate's completion (--convdelta's seq_forward,
+    W ticks at a time; else tick by tick)."""
+    groups = collections.defaultdict(list)                 # unscored prefix -> candidate indices
+    for i, (ids, k) in enumerate(cands):
+        groups[tuple(ids[:k])].append(i)
+    keys = sorted(groups, key=len)
+    chunks, cur, n = [], [], 0                             # [(prefix, [cand idx])] of about B rows
+    for p in keys:
+        idx = sorted(groups[p], key=lambda i: len(cands[i][0]))
+        for c in range(0, len(idx), B):
+            part = idx[c:c + B]
+            if n + len(part) > B and cur:
+                chunks.append(cur)
+                cur, n = [], 0
+            cur.append((p, part))
+            n += len(part)
+    if cur:
+        chunks.append(cur)
+    out = np.zeros(len(cands))
+    dev = next(model.parameters()).device
+
+    def run(X, R, dff, Y=None, M=None):
+        """X [b, T] from state dff (resets R) -> (summed masked nats [b] or None, end state)."""
+        tot = torch.zeros(X.shape[0], dtype=torch.float64, device=dev)
+        if model.cd is not None and model.streams == 1:
+            for t0 in range(0, X.shape[1], W):
+                t1 = min(X.shape[1], t0 + W)
+                o, dff = model.seq_forward(X[:, t0:t1], R[:, t0:t1], dff)
+                if Y is not None:
+                    ce = F.cross_entropy(model.heads(o).float(), Y[:, t0:t1].reshape(-1), reduction='none')
+                    tot += (ce.view(X.shape[0], -1) * M[:, t0:t1]).sum(1).double()
+        else:
+            model.dff = dff
+            for t in range(X.shape[1]):
+                if R[:, t].any():
+                    model.dff = model.dff.clone()
+                    model.dff[R[:, t]] = 0
+                logits, _ = model(X[:, t])
+                if Y is not None:
+                    ce = F.cross_entropy(logits.float(), Y[:, t], reduction='none')
+                    tot += (ce * M[:, t]).double()
+            dff = model.dff
+        return tot, dff
+
+    with _EvalState(), torch.no_grad():
+        for ch in chunks:
+            G = len(ch)
+            Lp = max(len(p) for p, _ in ch)
+            dff = model.new_state(G, dev)
+            if Lp:
+                Xp = torch.zeros(G, Lp, dtype=torch.long)
+                Rp = torch.zeros(G, Lp, dtype=torch.bool)
+                for g, (p, _) in enumerate(ch):
+                    if p:
+                        Xp[g, Lp - len(p):] = torch.tensor(p)
+                        Rp[g, Lp - len(p)] = True
+                _, dff = run(Xp.to(dev), Rp.to(dev), dff)
+                empty = torch.tensor([not p for p, _ in ch], device=dev)
+                if empty.any():
+                    dff = dff.clone()
+                    dff[empty] = model.new_state(int(empty.sum()), dev)
+            rows = [(g, i) for g, (_, part) in enumerate(ch) for i in part]
+            Lc = max(len(cands[i][0]) - cands[i][1] - 1 for _, i in rows)
+            X = torch.zeros(len(rows), Lc, dtype=torch.long)
+            Y = torch.zeros(len(rows), Lc, dtype=torch.long)
+            M = torch.zeros(len(rows), Lc)
+            for r, (_, i) in enumerate(rows):
+                ids, k = cands[i]
+                x, y = ids[k:-1], ids[k + 1:]
+                X[r, :len(x)], Y[r, :len(y)], M[r, :len(y)] = torch.tensor(x), torch.tensor(y), 1.0
+            st = dff[torch.tensor([g for g, _ in rows], device=dev)]
+            tot, _ = run(X.to(dev), torch.zeros(len(rows), Lc, dtype=torch.bool, device=dev), st, Y.to(dev), M.to(dev))
+            out[[i for _, i in rows]] = tot.cpu().numpy()
+    return out
+
+
+def _bl_report(step, tag):
+    """EVALBL lines for the weights in place, one per task."""
+    for name, items in _bl_tasks.items():
+        t0 = time.time()
+        cands = [c for _, _, cs in items for c in cs]
+        nats = _bl_nats(cands)
+        acc, grp, off = collections.defaultdict(list), collections.defaultdict(set), 0
+        for uid, g, cs in items:
+            acc[uid].append(int(np.argmin(nats[off:off + len(cs)]) == 0))
+            if g:
+                grp[g].add(uid)
+            off += len(cs)
+        u = {k: 100.0 * np.mean(v) for k, v in acc.items()}
+        macro = float(np.mean(list(u.values())))
+        _eval_results.setdefault('babylm', {}).setdefault(tag, {})[name] = dict(macro=macro, uid=u)
+        if name == 'blimp':
+            parts = [f'{g} {np.mean([u[x] for x in sorted(v)]):.1f}' for g, v in sorted(grp.items())]
+        elif name == 'ewok':
+            parts = [f'{_BL_EWOK.get(k, k)} {u[k]:.1f}' for k in sorted(u)]
+        elif name == 'supplement':
+            parts = [f'{_BL_SUPP.get(k, k)} {u[k]:.1f}' for k in sorted(u)]
+        else:
+            parts = [f'{k} {u[k]:.1f}' for k in sorted(u)]
+        _emit(f'EVALBL step {step:10} {tag:6} {name:10} n{len(items):6} macro {macro:5.1f}% | ' + ' '.join(parts) +
+              f' | wall {time.time() - t0:.1f}s')
+
+
+def _babylm_eval(step):
+    """EVALBL: the BabyLM zero-shot fast eval (see --eval_babylm) on the first --weight_ema average,
+    the weights a release ships (live weights without one, and under --eval)."""
+    if not _bl_tasks:
+        _bl_load()
+    T = next(iter(globals().get('_wema') or {}), None)   # (--eval runs before _wema is set up)
+    if T is None:
+        _bl_report(step, 'live')
+        return
+    _wema_swap(T)
+    try:
+        _bl_report(step, f'ema{T // 1000}K' if T % 1000 == 0 else f'ema{T}')
+    finally:
+        _wema_swap(T)
+
+
 _WP_SRC = ('euclaise/writingprompts', 'test')
 _wp_prompts = []             # fixed prompt texts, the same at every eval
 
@@ -7483,7 +7666,9 @@ def _heldout_eval(step):
                           flush=True)
     for fn, on in ((_cloze_eval, args.eval_cloze), (_pairs_eval, args.eval_pairs), (_qa_eval, args.eval_qa),  # corpus-free
                    (_hold_eval, args.eval_hold), (_free_eval, args.eval_free and rare),
-                   (_wp_samples, args.eval_wp)):
+                   (_wp_samples, args.eval_wp),
+                   (_babylm_eval, args.eval_babylm and (args.eval or not args.eval_interval or
+                                                        (step // args.eval_interval) % args.eval_babylm == 0))):
         if on and not _eval_failed.get(fn.__name__):
             try:
                 fn(step)
