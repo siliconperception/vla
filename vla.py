@@ -335,6 +335,12 @@ parser.add_argument('--cd_band', default=0.0, type=float, metavar='F',
                          'and fix w: log a = -(1/w) F^tanh(g) (0 = off: log a = -(1/w) 2 sigmoid(g), the window '
                          'free to grow without bound, and w learned). A bank of fixed, log-spaced timescales: '
                          'forgetting as a power law, not drift to "never forget". Restored by --load')
+parser.add_argument('--cd_ceil', default=False, action=argparse.BooleanOptionalAction,
+                    help='--convdelta: the gate scales the window down from a smooth ceiling, not up from a floor: '
+                         'tau = 0.05 + 2 w sigmoid(g), log a = -1/tau (default: tau = w / (2 sigmoid(g)), at least '
+                         'w/2 and unbounded above). tau in (0.05, 2w + 0.05), w at g = 0; the 0.05-tick offset is '
+                         'a smooth floor that keeps |log a| <= 20 (a >= 2e-9) for the scan. w stays learned. Not '
+                         'with --cd_band. Restored by --load')
 parser.add_argument('--tau_l2', default=0.0, type=float, metavar='LAMBDA',
                     help='--convdelta: an L2 penalty on every token\'s decay window tau = -1/log a (after the '
                          'gate; ticks): LAMBDA x the mean of (tau / --tau_l2_ref)^2 over the tokens, grid positions '
@@ -1026,7 +1032,7 @@ _ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer'
               'layers', 'write_gate', 'convdelta', 'cd_heads', 'cd_dim', 'cd_taps', 'lm', 'grid_hist', 'grid_spiral', 'grid_rings',
               'cd_convs', 'cd_fw', 'cd_fw_kernel', 'cd_fw_dk', 'cd_neg', 'cd_band', 'cd_gamma', 'cd_stem', 'cd_delta_first', 'grid_conv1d', 'cd_recur',
               'cd_no_res', 'cd_no_cat', 'cd_no_gp', 'cd_mem_res', 'cd_mix_out', 'cd_mix_ch', 'cd_no_bn', 'cd_tau',
-              'cd_qkv_conv', 'dec_relu', 'dec_bn')
+              'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil')
 # architecture switches that can be loaded onto a trained model: when given on the command line,
 # the given value wins over the checkpoint's
 _ARCH_SWITCHES = ('cd_neg', 'cd_band', 'cd_gamma', 'cd_taps', 'grid_hist', 'grid_spiral', 'convdelta', 'cd_tau',
@@ -1846,7 +1852,7 @@ class ConvDeltaBlock(nn.Module):
 
     def __init__(self, C, H, d, taps, S, bn_momentum=0.1, n_convs=2, fw=0, fw_chunk=2, fw_kernel=0, fw_dk=64,
                  neg=False, band=0.0, gamma=False, delta_first=False, recur=False, no_res=False,
-                 mem_res=False, mix_out=False, mix_ch=0, no_bn=False, tau=None, qkv_conv=None):
+                 mem_res=False, mix_out=False, mix_ch=0, no_bn=False, tau=None, qkv_conv=None, ceil=False):
         super().__init__()
         self.res = not no_res                  # --cd_no_res: no residual adds around the convs ...
         self.mem_res = self.res or bool(mem_res)   # ... nor (unless --cd_mem_res) around the memory
@@ -1931,6 +1937,10 @@ class ConvDeltaBlock(nn.Module):
         self.band = float(band or 0)
         if self.band:
             self.lam.requires_grad_(False)
+        # --cd_ceil: tau = 0.05 + 2 w sigmoid(g), a smooth ceiling 2w (w learned)
+        self.ceil = bool(ceil)
+        if self.ceil and self.band:
+            raise SystemExit('--cd_ceil does not combine with --cd_band')
         # --cd_tau: a fixed decay per head, log a = -1/T_h (no gate, lam unused and frozen)
         self.tau = [float(t) for t in str(tau).split(',') if t.strip()] if tau else None
         self.tau_c = None            # --cd_tau with --cd_band: the fixed base windows, the gate still on
@@ -2073,6 +2083,8 @@ class ConvDeltaBlock(nn.Module):
             loga = (-1.0 / torch.tensor(self.tau, device=beta.device, dtype=beta.dtype)).expand_as(beta).contiguous()
         elif self.band:
             loga = -self.lam.exp() * self.band ** torch.tanh(ga)
+        elif self.ceil:              # --cd_ceil: tau in (0.05, 2w + 0.05), smooth both ends
+            loga = -1.0 / (0.05 + 2 * torch.sigmoid(ga) / self.lam.exp())
         else:
             loga = -self.lam.exp() * 2 * torch.sigmoid(ga)
         if self.training and args.tau_l2 and loga.requires_grad:
@@ -2920,7 +2932,7 @@ class VLAModel(nn.Module, _HubMixin):
                  convdelta=0, cd_heads=6, cd_dim=32, cd_taps=4, cd_chunk=64, grid_hist=0, grid_spiral=False, grid_rings=False,
                  cd_convs=2, cd_fw=0, cd_fw_chunk=2, cd_fw_kernel=0, cd_fw_dk=64, cd_neg=False, cd_band=0.0, cd_gamma=False,
                  cd_stem=0, cd_delta_first=False, grid_conv1d=0,
-                 cd_recur=False, cd_no_res=False, cd_no_cat=False, cd_no_gp=False, cd_mem_res=False, cd_mix_out=False, cd_mix_ch=0, cd_no_bn=False, cd_tau=None, cd_qkv_conv=None):
+                 cd_recur=False, cd_no_res=False, cd_no_cat=False, cd_no_gp=False, cd_mem_res=False, cd_mix_out=False, cd_mix_ch=0, cd_no_bn=False, cd_tau=None, cd_qkv_conv=None, cd_ceil=False):
         super().__init__()
         from transformers import AutoModelForCausalLM
         repo = _TOKENIZERS[tokenizer]
@@ -3100,7 +3112,8 @@ class VLAModel(nn.Module, _HubMixin):
                                                 float(cd_band or 0), bool(cd_gamma), bool(cd_delta_first),
                                                 bool(cd_recur), bool(cd_no_res), bool(cd_mem_res),
                                                 bool(cd_mix_out), int(cd_mix_ch or 0), bool(cd_no_bn),
-                                                _block_taus(cd_tau, int(convdelta), int(cd_heads))[i], cd_qkv_conv)
+                                                _block_taus(cd_tau, int(convdelta), int(cd_heads))[i], cd_qkv_conv,
+                                                bool(cd_ceil))
                                  for i in range(int(convdelta)))
                    if convdelta else None)
         self.cd_chunk, self.cd_ckpt = int(cd_chunk), False   # cd_ckpt: checkpoint each block (seq)
@@ -4574,7 +4587,7 @@ model = VLAModel(S=args.context, n_hidden=args.n_hidden, c_context=args.c_contex
                  grid_hist=args.grid_hist, grid_spiral=args.grid_spiral, grid_rings=args.grid_rings, cd_convs=args.cd_convs, cd_fw=args.cd_fw, cd_fw_chunk=args.cd_fw_chunk,
                  cd_fw_kernel=args.cd_fw_kernel, cd_fw_dk=args.cd_fw_dk, cd_neg=args.cd_neg, cd_band=args.cd_band, cd_gamma=args.cd_gamma,
                  cd_stem=args.cd_stem, cd_delta_first=args.cd_delta_first,
-                 grid_conv1d=args.grid_conv1d, cd_recur=args.cd_recur, cd_no_res=args.cd_no_res, cd_no_cat=args.cd_no_cat, cd_no_gp=args.cd_no_gp, cd_mem_res=args.cd_mem_res, cd_mix_out=args.cd_mix_out, cd_mix_ch=args.cd_mix_ch, cd_no_bn=args.cd_no_bn, cd_chunk=args.cd_chunk, cd_tau=args.cd_tau, cd_qkv_conv=args.cd_qkv_conv,
+                 grid_conv1d=args.grid_conv1d, cd_recur=args.cd_recur, cd_no_res=args.cd_no_res, cd_no_cat=args.cd_no_cat, cd_no_gp=args.cd_no_gp, cd_mem_res=args.cd_mem_res, cd_mix_out=args.cd_mix_out, cd_mix_ch=args.cd_mix_ch, cd_no_bn=args.cd_no_bn, cd_chunk=args.cd_chunk, cd_tau=args.cd_tau, cd_qkv_conv=args.cd_qkv_conv, cd_ceil=args.cd_ceil,
                  up_windows=[float(w) for w in str(args.up_ema).split(',') if w.strip()] if args.up_ema else None)
 if _loaded_ckpt is not None:
     _sd = _upgrade_state_dict(_loaded_ckpt['state_dict'])
@@ -4857,6 +4870,8 @@ def _model_graph(model):
                 mem += '; b in (0, 2) (--cd_neg)'
             if b.band:
                 mem += f'; windows within x{b.band:g} of fixed bases (--cd_band)'
+            elif getattr(b, 'ceil', False):
+                mem += '; windows below a smooth ceiling of 2x the base (--cd_ceil)'
             if b.fw:
                 mem += f'; {b.fw} conv fast-weight heads of {b.d}x{b.fw_D}'
             out.append(dict(name=f'cd.{mb.group(1)} (delta memory)', op=mem,
