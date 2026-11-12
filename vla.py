@@ -610,6 +610,8 @@ parser.add_argument('--schedule',   default='coswarm', choices=['const', 'coswar
                          'curve does')
 parser.add_argument('--lr_final',   default=1e-3, type=float, help='decay: final lr')
 parser.add_argument('--decay_steps', default=200000, type=int, help='decay: fall length in steps')
+parser.add_argument('--lr_shape', default='cos', choices=['cos', 'linear'],
+                    help='shape of the coswarm rise and the decay curve: half-cosine or a straight line')
 parser.add_argument('--decay_start', default=None, type=int, metavar='STEP',
                     help='decay: global step the fall begins (default: this run\'s first step)')
 parser.add_argument('--plateau_patience', default=4, type=int, metavar='N',
@@ -3831,6 +3833,7 @@ _TEXT_DATASETS = {
     'strangetb':     ('nampdn-ai/tiny-strange-textbooks', None, 'train', 'text'),
     'tinytb':        ('nampdn-ai/tiny-textbooks', None, 'train', 'textbook'),
     'tinywt':        ('nampdn-ai/tiny-webtext', None, 'train', ('human', 'bot', 'part_of_speech')),
+    'minifw':        ('nampdn-ai/mini-fineweb', 'sample-100BT', 'train', 'text'),
     'sebooks':       ('Nelathan/standardebooks', None, 'train', 'text'),
     'simplestories': ('SimpleStories/SimpleStories', None, 'train', 'story'),
     'littlec':       ('littlelearner/LittleCurriculum', None, 'train', 'text'),
@@ -3844,6 +3847,7 @@ _HUB_SUBSET = {
     'dclmedu':   ('HuggingFaceTB/dclm-edu', 'data'),
     'fineweb':   ('HuggingFaceFW/fineweb', 'sample/10BT'),
     'fwcrawl':   ('HuggingFaceFW/fineweb', 'data/CC-MAIN-2025-26'),
+    'minifw':    ('nampdn-ai/mini-fineweb', 'sample/100BT'),
 }
 
 # Local document parquets (a 'text' column) written by a prep script: name -> directory.
@@ -3862,7 +3866,7 @@ _EVAL_ONLY = {'babylmdev'}                  # a held-out split as a whole: --eva
 # held out for eval and skipped in training (deterministic, streaming-compatible).
 _HASH_HOLDOUT = {'swiki', 'fwedu', 'fineweb', 'fwcrawl', 'cosmo', 'cosmoweb', 'smolcosmo',
                  'smolfwedu', 'strangetb', 'sebooks', 'dclmedu', 'littlec', 'simplestories', 'babylm', 'babylm1k',
-                 'babylmseq', 'babylmseq0', 'qaipt'}
+                 'babylmseq', 'babylmseq0', 'qaipt', 'minifw'}
 _HOLDOUT_MOD = 32
 
 # Corpora with a real held-out split; a triple is a held-out set in another repo.
@@ -8709,11 +8713,13 @@ def _lr_factor(step):
     if args.schedule == 'decay':
         d0 = _start_step if args.decay_start is None else args.decay_start
         if step >= d0:
-            f = (1.0 + math.cos(math.pi * min((step - d0) / max(1, args.decay_steps), 1.0))) / 2.0
+            x = min((step - d0) / max(1, args.decay_steps), 1.0)
+            f = 1.0 - x if args.lr_shape == 'linear' else (1.0 + math.cos(math.pi * x)) / 2.0
             return (args.lr_final + (args.lr_max - args.lr_final) * f) / args.lr_max
     if args.lr_restart:          # warm up again from this run's first step
         step -= _start_step
-    f = (1.0 - math.cos(math.pi * min(max(0, step) / max(1, args.lr_period), 1.0))) / 2.0
+    x = min(max(0, step) / max(1, args.lr_period), 1.0)
+    f = x if args.lr_shape == 'linear' else (1.0 - math.cos(math.pi * x)) / 2.0
     return (args.lr_min + (args.lr_max - args.lr_min) * f) / args.lr_max
 
 
