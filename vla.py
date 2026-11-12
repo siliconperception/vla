@@ -3830,6 +3830,7 @@ _TEXT_DATASETS = {
     'dclmedu':       ('HuggingFaceTB/dclm-edu', None, 'train', 'text'),
     'strangetb':     ('nampdn-ai/tiny-strange-textbooks', None, 'train', 'text'),
     'tinytb':        ('nampdn-ai/tiny-textbooks', None, 'train', 'textbook'),
+    'tinywt':        ('nampdn-ai/tiny-webtext', None, 'train', ('human', 'bot', 'part_of_speech')),
     'sebooks':       ('Nelathan/standardebooks', None, 'train', 'text'),
     'simplestories': ('SimpleStories/SimpleStories', None, 'train', 'story'),
     'littlec':       ('littlelearner/LittleCurriculum', None, 'train', 'text'),
@@ -3867,6 +3868,7 @@ _HOLDOUT_MOD = 32
 # Corpora with a real held-out split; a triple is a held-out set in another repo.
 _EVAL_SPLITS = {
     'tinytb':  'test',
+    'tinywt':  'validation',
     'tiny':    'validation',
     'c4':      'validation',
     'web':     'train[-3000:]',       # the tail tools/score.py holds out
@@ -3883,6 +3885,8 @@ def _is_heldout(text):
 
 def _corpus_text(name, example):
     col = _TEXT_DATASETS[name][3] if name in _TEXT_DATASETS else 'text'
+    if isinstance(col, tuple):        # several columns of one row as one document, blank-line separated
+        return '\n\n'.join(t.strip() for t in (example.get(c) or '' for c in col) if t.strip())
     return example.get(col, example.get('text', '')) or ''
 
 
