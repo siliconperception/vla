@@ -7582,7 +7582,9 @@ _VIDEO_VARIANTS = ((True, True, ''), (False, True, '-blind'), (True, False, '-de
 
 
 def _kfmt(x):
-    """A 7-wide number: 9999.9, then 26.9K, 9999.9K, 12.3M, ... (the MEM tau columns)."""
+    """A 7-wide number: 9999.9, then 26.9K, 9999.9K, 12.3M, ..., 9999.9G, then 1.2e+13 (the MEM tau columns)."""
+    if not math.isfinite(x) or x >= 1e13:
+        return f'{x:7.1e}' if math.isfinite(x) else f'{x:>7}'
     for d, u in ((1e9, 'G'), (1e6, 'M'), (1e3, 'K')):
         if x >= 10 * d:
             return f'{x / d:6.1f}{u}'
@@ -7598,23 +7600,30 @@ def _mem_lines(step):
     dff, off = model.dff, 0
     for bi, b in enumerate(model.cd):
         nm = b.H * b.d * b.d
-        S_ = ''
+        Sv = None
         if dff is not None and dff.dim() == 4:
             Sm = dff[:, off:off + nm].detach().float().reshape(dff.shape[0], b.H, b.d * b.d, -1)
-            S_ = ' S' + ''.join(f'{x:8.2f}' for x in Sm.norm(dim=2).mean((0, 2)).tolist())
+            Sv = Sm.norm(dim=2).mean((0, 2)).tolist()
         off += b.state_ch
         w = b.tau or (-b.lam.detach().float()).exp().tolist()   # (--cd_tau: the fixed windows)
         lt, be = b.stats.tolist()
-        hi = ''
-        if getattr(b, 'tau_hi', None) is not None:   # each head's largest tau (--tau_l2: and the penalty)
-            hi = ' max' + ''.join(' ' + _kfmt(x) for x in b.tau_hi.tolist())
+        mx = b.tau_hi.tolist() if getattr(b, 'tau_hi', None) is not None else None
+        tail = ''                                    # the block's penalties, on its last line
+        if mx is not None:
             if args.tau_l2 and getattr(b, 'tau_pen', None) is not None:
-                hi += f' L2 {float(b.tau_pen):.2e}'
+                tail += f' L2 {float(b.tau_pen):.2e}'
             if args.tau_pl and getattr(b, 'tau_pl_kl', None) is not None:
-                hi += f' PL {b.tau_pl_kl:.3f}'
-        _emit(f'MEM step {step:10} block {bi:2} w' + ''.join(f'{x:6.0f}' for x in w) +   # fixed widths: columns align
-              ' tau' + ''.join(' ' + _kfmt(math.exp(x)) for x in lt) +
-              ' beta' + ''.join(f'{x:5.2f}' for x in be) + S_ + hi)
+                tail += f' PL {b.tau_pl_kl:.3f}'
+        G = 6                                        # heads per line: keeps a line under ~270 characters
+        for h0 in range(0, b.H, G):
+            hs = range(h0, min(b.H, h0 + G))
+            grp = f' h{h0:2}-{hs[-1]:<2}' if b.H > G else ''
+            _emit(f'MEM step {step:10} block {bi:2}{grp} w' + ''.join(f'{w[h]:6.0f}' for h in hs) +   # fixed widths: columns align
+                  ' tau' + ''.join(' ' + _kfmt(math.exp(lt[h])) for h in hs) +
+                  ' beta' + ''.join(f'{be[h]:5.2f}' for h in hs) +
+                  (' S' + ''.join(f'{Sv[h]:8.2f}' for h in hs) if Sv is not None else '') +
+                  (' max' + ''.join(' ' + _kfmt(mx[h]) for h in hs) if mx is not None else '') +
+                  (tail if hs[-1] == b.H - 1 else ''))
 
 
 def _heldout_eval(step):
