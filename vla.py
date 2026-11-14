@@ -618,8 +618,10 @@ parser.add_argument('--batch',      default=250,  type=int, help='independent do
 parser.add_argument('--lr_max',     default=0.01, type=float, help='peak / constant lr')
 parser.add_argument('--lr_min',     default=1e-4, type=float, help='coswarm start lr')
 parser.add_argument('--lr_period',  default=20000, type=int, help='coswarm rise length in steps')
-parser.add_argument('--schedule',   default='coswarm', choices=['const', 'coswarm', 'decay', 'plateau'],
-                    help='const: --lr_max throughout. coswarm: half-cosine rise from --lr_min '
+parser.add_argument('--schedule',   default='coswarm', choices=['const', 'coswarm', 'decay', 'plateau', 'cyclic'],
+                    help='const: --lr_max throughout. cyclic: from --lr_min, a half-cosine (--lr_shape '
+                         'linear: straight) rise to --lr_max over --lr_period steps, then down to --lr_min '
+                         'and back up, --lr_period steps each way, for ever. coswarm: half-cosine rise from --lr_min '
                          'to --lr_max over --lr_period global steps, then hold. decay: coswarm, '
                          'then a half-cosine fall to --lr_final over --decay_steps steps from '
                          '--decay_start, then hold. plateau: coswarm, then x --plateau_factor '
@@ -8834,6 +8836,10 @@ def _lr_factor(step):
             return (args.lr_final + (args.lr_max - args.lr_final) * f) / args.lr_max
     if args.lr_restart:          # warm up again from this run's first step
         step -= _start_step
+    if args.schedule == 'cyclic':
+        x = max(0, step) / max(1, args.lr_period)                 # half-cycles: min -> max at x = 1, 3, 5, ...
+        f = 1.0 - abs(x % 2.0 - 1.0) if args.lr_shape == 'linear' else (1.0 - math.cos(math.pi * x)) / 2.0
+        return (args.lr_min + (args.lr_max - args.lr_min) * f) / args.lr_max
     x = min(max(0, step) / max(1, args.lr_period), 1.0)
     f = x if args.lr_shape == 'linear' else (1.0 - math.cos(math.pi * x)) / 2.0
     return (args.lr_min + (args.lr_max - args.lr_min) * f) / args.lr_max
