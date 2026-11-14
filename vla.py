@@ -3862,6 +3862,7 @@ _TEXT_DATASETS = {
     'sebooks':       ('Nelathan/standardebooks', None, 'train', 'text'),
     'simplestories': ('SimpleStories/SimpleStories', None, 'train', 'story'),
     'littlec':       ('littlelearner/LittleCurriculum', None, 'train', 'text'),
+    'ppdf':          ('ArrowLabs/PerfectPdfs', None, 'train', 'text'),
 }
 
 # Repos too large to resolve on demand: only the shards already in the hub cache are read,
@@ -3874,6 +3875,7 @@ _HUB_SUBSET = {
     'fwcrawl':   ('HuggingFaceFW/fineweb', 'data/CC-MAIN-2025-26'),
     'minifw':    ('nampdn-ai/mini-fineweb', 'sample/100BT'),
     'littlec':   ('littlelearner/LittleCurriculum', ''),   # shard_*.parquet at the repo root
+    'ppdf':      ('ArrowLabs/PerfectPdfs', 'data'),
 }
 
 # Local document parquets (a 'text' column) written by a prep script: name -> directory.
@@ -3892,7 +3894,7 @@ _EVAL_ONLY = {'babylmdev'}                  # a held-out split as a whole: --eva
 # held out for eval and skipped in training (deterministic, streaming-compatible).
 _HASH_HOLDOUT = {'swiki', 'fwedu', 'fineweb', 'fwcrawl', 'cosmo', 'cosmoweb', 'smolcosmo',
                  'smolfwedu', 'strangetb', 'sebooks', 'dclmedu', 'littlec', 'simplestories', 'babylm', 'babylm1k',
-                 'babylmseq', 'babylmseq0', 'qaipt', 'minifw'}
+                 'babylmseq', 'babylmseq0', 'qaipt', 'minifw', 'ppdf'}
 _HOLDOUT_MOD = 32
 
 # Corpora with a real held-out split; a triple is a held-out set in another repo.
