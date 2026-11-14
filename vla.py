@@ -3873,6 +3873,7 @@ _HUB_SUBSET = {
     'fineweb':   ('HuggingFaceFW/fineweb', 'sample/10BT'),
     'fwcrawl':   ('HuggingFaceFW/fineweb', 'data/CC-MAIN-2025-26'),
     'minifw':    ('nampdn-ai/mini-fineweb', 'sample/100BT'),
+    'littlec':   ('littlelearner/LittleCurriculum', ''),   # shard_*.parquet at the repo root
 }
 
 # Local document parquets (a 'text' column) written by a prep script: name -> directory.
