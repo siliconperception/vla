@@ -13,7 +13,7 @@ exports to the Hugging Face hub (`--push`) and loads from it (`--pretrained`). T
 
 - `vla.py`: everything above; its `--help` is the reference for flags.
 - `tools/`: `run.sh` (the launcher: records the resolved command line in `./doit`, keeps `log/exp.<name>` and
-  `checkpoint/<name>.pt` in step), `snapwatch.sh`, `logwatch.py`, the `*_prep.py` data builders, `pairs_ref.py`.
+  `checkpoint/<name>.pt` in step), `snapwatch.sh`, `logwatch.py`, `chart.py` (plots a log: `--log log/exp.<name>`, `--save` for a file), the `*_prep.py` data builders, `pairs_ref.py`.
 - `docs/`: the github.io page (`index.html`), figures, functional spec, model card.
 - `paper/`, `tests/` (`tests/smoke.sh`: CPU, network), `archive/` (retired projects, not maintained).
 - Local only (gitignored): `checkpoint/`, `log/`, `lab/` (the research record), `doit`.

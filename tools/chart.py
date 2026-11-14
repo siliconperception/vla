@@ -1,0 +1,638 @@
+# Copyright (c) 2024 Silicon Perception Inc (www.siliconperception.com)
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# Chart a vla.py log: every STEP column, the eval lines, and the restarts.
+#
+# Panels (each drawn only when the log has its data):
+#   restarts   a lane of labels: the arguments each restart changed (ARGS lines)
+#   loss       training loss (dots + rolling mean), EVAL clean / median, EVALW cold / warm;
+#              best and last EVAL annotated
+#   distance   EVALB loss by position in the document: near on the left axis, the rest right
+#   optimizer  grad (left), lr and mom (right, two axes)
+#   state      dff_std and dff_mean (left, one shared scale), dff_max (right)
+#   generation GENSCORE min_p (left), GENSCORE / EVALG fluency % (right)
+#   eval diag  EVALW warm penalty (left), EVAL runaway % and GENSCORE rep1 % (right)
+#   data       ep_* passes (left), ex_* examples and steps/s from the wall clock (right)
+#   other      any STEP column not named above (win*, loss_<corpus>, ...), so nothing is dropped
+# A dotted vertical line marks every restart (STARTUP) on every panel.
+
+import argparse
+import datetime
+import os
+import re
+
+import numpy as np
+import matplotlib
+import matplotlib.pyplot as plt
+import matplotlib.ticker as ticker
+
+parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+parser.add_argument('--log', help='log file name', default='log')
+parser.add_argument('--since', default=None, type=float,
+                    help='first step to plot (default: drop the startup transient, see --outliers)')
+parser.add_argument('--until', default=None, type=float, help='last step to plot')
+parser.add_argument('--head', help='remove first head STEP lines from log', default=0, type=int)
+parser.add_argument('--outliers', default=False, action='store_true',
+                    help='plot every sample. By default the leading samples are dropped until '
+                         'the body of the run reaches at least half the height of the loss and '
+                         'grad panels, so the startup transient does not set their scale')
+parser.add_argument('--sigma', default=0.0, type=float,
+                    help='cap the grad and dff_std panels at the median + N standard deviations '
+                         'of the last 1000 samples instead of scaling to the samples drawn')
+parser.add_argument('--smooth', default=20, type=int,
+                    help='rolling-mean window over STEP samples for the training loss line')
+parser.add_argument('--no-restarts', dest='restarts', default=True, action='store_false',
+                    help='do not mark the restarts')
+parser.add_argument('--save', default=None, help='write the chart to this file instead of showing it')
+parser.add_argument('--dpi', default=110, type=int, help='--save resolution')
+args = parser.parse_args()
+if args.save:
+    matplotlib.use('Agg')
+
+_NUM = r'(-?(?:[\d.]+(?:[eE][-+]?\d+)?|nan|inf))'
+_SUFFIX = {'K': 1e3, 'M': 1e6, 'G': 1e9, 'T': 1e12}
+
+
+def _num(s):
+    """A STEP value: plain float, nan, or vla.py's abbreviated count (879.3K)."""
+    s = s.rstrip('%')
+    try:
+        return float(s)
+    except ValueError:
+        if s and s[-1] in _SUFFIX:
+            try:
+                return float(s[:-1]) * _SUFFIX[s[-1]]
+            except ValueError:
+                return None
+    return None
+
+
+def _ns_args(line):
+    """ARGS Namespace(a=1, b='x,y', ...) -> {a: '1', b: "'x,y'"}"""
+    return dict(re.findall(r"(\w+)=('[^']*'|\"[^\"]*\"|\[[^\]]*\]|\([^)]*\)|[^,()]+)",
+                           line[len('ARGS '):]))
+
+
+# ── parse ─────────────────────────────────────────────────────────────────────
+
+ev_pat = re.compile(r'^EVAL\s+step\s+(\d+)\s+corpus\s+(\S+)\s+clean\s+' + _NUM
+                    + r'.*?median\s+' + _NUM + r'.*?runaway\s+' + _NUM + '%')
+evw_pat = re.compile(r'^EVALW\s+step\s+(\d+)\s+corpus\s+(\S+).*?cold\s+' + _NUM + r'\s+warm\s+'
+                     + _NUM + r'\s+d\s+([-+]?[\d.]+)')
+evb_pat = re.compile(r'^EVALB\s+step\s+(\d+)\s+corpus\s+(\S+)\s+(.*)')
+band_pat = re.compile(r'r(\d+)(?:-(\d+)|\+)\s+' + _NUM)
+gs_pat = re.compile(r'^GENSCORE\s+step\s+(\d+).*?nats\s+' + _NUM + r'\s+fluency\s+' + _NUM
+                    + r'%\s+rep1\s+' + _NUM + r'(?:\s+min_p\s+' + _NUM + ')?')
+eg_pat = re.compile(r'^EVALG\s+step\s+(\d+)\s+corpus\s+(\S+).*?\snats\s+' + _NUM + r'.*?fluency\s+'
+                    + _NUM + '%')
+st_pat = re.compile(r'^STARTUP\s+step\s+(\d+)')
+
+# arguments that change at a restart without changing the training
+_ARG_NOISE = {'seed', 'load', 'save', 'log', 'min_p', 'decay_start', 'mom_start', 'run_steps',
+              'push_dir', 'card', 'eval_json', 'doc_log_file', 'free_save', 'video_save',
+              'prompt_tune_save', 'hub_repo', 'pretrained', 'revision', 'hub_tag', 'push',
+              'private'}
+
+
+def parselog(fn):
+    rows, steps, walls = [], [], []
+    ev, evw, evb, gs, eg = {}, {}, {}, [], {}
+    starts, argsets = [], []
+    with open(fn, errors='replace') as f:
+        for l in f:
+            if l.startswith('STEP '):
+                t = l.split()
+                try:
+                    s = float(t[1])
+                except (IndexError, ValueError):
+                    continue
+                row, i = {}, 2
+                if len(t) > 4 and t[2] == 'wall':
+                    walls.append(t[3] + ' ' + t[4])
+                    i = 5
+                else:
+                    walls.append('')
+                while i < len(t) - 1:                   # name value pairs, whatever they are
+                    k, v = t[i], t[i + 1]
+                    if _num(k) is None:
+                        if '/' in v:                    # win 16.0/1.0 -> win1, win2
+                            parts = [_num(p) for p in v.split('/')]
+                            if all(p is not None for p in parts):
+                                for j, p in enumerate(parts):
+                                    row[f'{k}{j + 1}'] = p
+                                i += 2
+                                continue
+                        x = _num(v)
+                        if x is not None:
+                            row[k] = x
+                            i += 2
+                            continue
+                    i += 1
+                steps.append(s)
+                rows.append(row)
+                continue
+            m = ev_pat.match(l)
+            if m:
+                ev.setdefault(m.group(2), []).append(
+                    (float(m.group(1)), float(m.group(3)), float(m.group(4)), float(m.group(5))))
+                continue
+            m = evw_pat.match(l)
+            if m:
+                evw.setdefault(m.group(2), []).append(
+                    (float(m.group(1)), float(m.group(3)), float(m.group(4)), float(m.group(5))))
+                continue
+            m = evb_pat.match(l)
+            if m:
+                bands = [(f'{a}-{b}' if b else f'{a}+', float(v))
+                         for a, b, v in band_pat.findall(m.group(3))]
+                if bands:
+                    evb.setdefault(m.group(2), []).append((float(m.group(1)), bands))
+                continue
+            m = gs_pat.match(l)
+            if m:
+                gs.append((float(m.group(1)), float(m.group(2)), float(m.group(3)), float(m.group(4)),
+                           float(m.group(5)) if m.group(5) else np.nan))
+                continue
+            m = eg_pat.match(l)
+            if m:
+                eg.setdefault(m.group(2), []).append((float(m.group(1)), float(m.group(3)),
+                                                      float(m.group(4))))
+                continue
+            if l.startswith('ARGS '):
+                argsets.append(_ns_args(l))
+                continue
+            m = st_pat.match(l)
+            if m:
+                starts.append(float(m.group(1)))
+    keys = []
+    for r in rows:
+        for k in r:
+            if k not in keys:
+                keys.append(k)
+    cols = {k: np.array([r.get(k, np.nan) for r in rows], dtype=float)[args.head:] for k in keys}
+    restarts = []                               # (step, ['arg old→new', ...])
+    for j, s in enumerate(starts):
+        changed = []
+        if 0 < j < len(argsets):
+            a, b = argsets[j - 1], argsets[j]
+            changed = [f'{k} {b[k].strip(chr(39))}' for k in b
+                       if k not in _ARG_NOISE and a.get(k) != b[k]]
+        restarts.append((s, changed))
+    return dict(step=np.array(steps, dtype=float)[args.head:], wall=np.array(walls)[args.head:],
+                cols=cols, ev=ev, evw=evw, evb=evb, gs=np.array(gs, dtype=float).reshape(-1, 5),
+                eg=eg, restarts=restarts)
+
+
+print('loading', args.log)
+d = parselog(args.log)
+step, cols = d['step'], d['cols']
+if not step.size:
+    raise SystemExit('no STEP lines')
+print(f'{step.size} STEP rows, columns: {" ".join(cols)}')
+
+# ── x range ───────────────────────────────────────────────────────────────────
+
+TAIL   = 1000   # trailing samples --sigma scales to
+HALF   = 0.5    # share of the y range the body of the run has to reach
+MAXCUT = 0.5    # never drop more than this share of the samples to get there
+CAP    = 0.125  # where the body lands on a panel that has to be capped instead (see ylim_top)
+
+
+def trim_start(series):
+    """First sample index to plot: drop leading samples until the median of what remains
+    reaches at least half the axis height, so the startup transient does not set the scale.
+    Each series asks for the smallest cut that works for it and the largest wins; a series
+    whose outliers recur through the run (grad spikes) asks for nothing and is capped instead."""
+    n = min(s.size for s in series)
+    if n < 10:
+        return 0
+    stride, limit = max(1, n // 200), int(n * MAXCUT)
+
+    def _fills(a):
+        a = a[np.isfinite(a)]
+        top = float(a.max()) * 1.05 if a.size else 0.0
+        return 0.0 if top <= 0 else float(np.median(a)) / (HALF * top)
+
+    def _first_k(a):
+        for k in range(0, limit + 1, stride):
+            if _fills(a[k:]) >= 1.0:
+                return k
+        return 0
+    return max(_first_k(s) for s in series)
+
+
+def ylim_top(a, name=''):
+    """Top y-limit: the largest sample +5%, capped (so the median sits CAP up the panel) when
+    recurring spikes would flatten the body; --sigma zooms on the last TAIL samples instead."""
+    a = a[np.isfinite(a)]
+    if a.size == 0:
+        return None
+    if args.outliers:
+        return float(a.max()) * 1.05 or 1.0
+    if args.sigma:
+        w = a[-TAIL:]
+        top = float(np.median(w)) + args.sigma * float(w.std())
+    else:
+        top, body = float(a.max()) * 1.05, float(np.median(a))
+        if top > 0 and body < CAP * top:
+            top = body / CAP
+    if not np.isfinite(top) or top <= 0:
+        return float(a.max()) * 1.05 or 1.0
+    hidden = int((a > top).sum())
+    if hidden:
+        print(f'{name}: {hidden}/{a.size} samples above the axis top {top:.4g} (max {a.max():.4g})')
+    return top
+
+
+if args.since is not None:
+    x0 = args.since
+elif args.outliers:
+    x0 = step[0]
+else:
+    _cut = trim_start([cols[k] for k in ('loss', 'grad') if k in cols])
+    x0 = step[_cut]
+    if _cut:
+        print(f'trimmed the first {_cut}/{step.size} samples (through step {x0:.0f}); '
+              f'--outliers or --since keeps them')
+x1 = args.until if args.until is not None else step[-1]
+keep = (step >= x0) & (step <= x1)
+step = step[keep]
+cols = {k: v[keep] for k, v in cols.items()}
+cols = {k: v for k, v in cols.items() if np.isfinite(v).any()}
+walls = d['wall'][keep]
+
+
+def _in(s):
+    return (s >= x0) & (s <= x1)
+
+
+def _arr(rows):
+    a = np.array(rows, dtype=float).reshape(len(rows), -1) if rows else np.zeros((0, 4))
+    return a[_in(a[:, 0])] if a.size else a
+
+
+ev = {k: _arr(v) for k, v in d['ev'].items()}
+evw = {k: _arr(v) for k, v in d['evw'].items()}
+eg = {k: _arr(v) for k, v in d['eg'].items()}
+evb = {k: [(s, b) for s, b in v if x0 <= s <= x1] for k, v in d['evb'].items()}
+gs = d['gs'][_in(d['gs'][:, 0])] if d['gs'].size else d['gs']
+restarts = [(s, c) for s, c in d['restarts'] if x0 < s <= x1] if args.restarts else []
+
+
+def roll(x, y, w):
+    """Centred rolling mean over finite samples, 'valid' so there is no ramp at the ends."""
+    ok = np.isfinite(y)
+    x, y = x[ok], y[ok]
+    w = int(max(1, min(w, y.size)))
+    if y.size < 3 or w < 2:
+        return x, y
+    r = np.convolve(y, np.ones(w) / w, mode='valid')
+    h = (w - 1) // 2
+    return x[h:h + r.size], r
+
+
+def _fmt_step(s):
+    return f'{s / 1e6:.3f}M' if s >= 1e6 else (f'{s / 1e3:.0f}K' if s >= 1e3 else f'{s:.0f}')
+
+
+# ── layout ────────────────────────────────────────────────────────────────────
+
+KNOWN = {'loss', 'grad', 'lr', 'mom', 'dff_mean', 'dff_std', 'dff_max'}
+_data_cols = [k for k in cols if re.match(r'(ex|ep)_', k)]
+_other = [k for k in cols if k not in KNOWN and k not in _data_cols]
+_ev_main = sorted(k for k, a in ev.items() if a.size)[0] if any(a.size for a in ev.values()) else None
+_have = dict(
+    restarts=bool(restarts),
+    loss='loss' in cols or _ev_main is not None,
+    distance=any(evb.values()),
+    optimizer=any(k in cols for k in ('grad', 'lr', 'mom')),
+    state=any(k in cols for k in ('dff_mean', 'dff_std', 'dff_max')),
+    generation=bool(gs.size) or any(a.size for a in eg.values()),
+    diag=any(a.size for a in evw.values()) or _ev_main is not None,
+    data=bool(_data_cols) or walls.size > 1,
+    other=bool(_other),
+)
+panels = [p for p, h in _have.items() if h]
+HEIGHT = dict(restarts=2.1, loss=3.6, distance=2.2, optimizer=2.2, state=2.0, generation=2.2, diag=2.0, data=1.8,
+              other=2.0)
+
+plt.style.use('dark_background')
+fig = plt.figure(figsize=(15, 1.2 + sum(HEIGHT[p] for p in panels)))
+gsp = fig.add_gridspec(len(panels), 1, height_ratios=[HEIGHT[p] for p in panels], hspace=0.08)
+axes = {}
+for i, p in enumerate(panels):
+    axes[p] = fig.add_subplot(gsp[i], sharex=axes[panels[0]] if i else None)
+
+
+def twin(ax, color, offset=0.0):
+    """A right-hand y axis; offset > 0 moves its spine out so a second one fits."""
+    t = ax.twinx()
+    if offset:
+        t.spines['right'].set_position(('axes', 1.0 + offset))
+    t.tick_params(axis='y', colors=color, labelsize=8)
+    t.yaxis.label.set_color(color)
+    return t
+
+
+def style(ax, ylabel, color='w'):
+    ax.set_ylabel(ylabel, color=color, fontsize=9)
+    ax.tick_params(axis='y', colors=color, labelsize=8)
+    ax.yaxis.set_minor_locator(ticker.AutoMinorLocator())
+    ax.grid(axis='y', which='major', color=color, linewidth=1, alpha=0.15)
+    ax.grid(axis='x', which='major', color='w', linewidth=0.5, alpha=0.08)
+
+
+def legend(ax, handles=None, loc='upper right'):
+    hs = handles if handles is not None else ax.get_legend_handles_labels()[0]
+    if hs:
+        ax.legend(handles=hs, loc=loc, fontsize=7, framealpha=0.3, ncol=min(4, len(hs)))
+
+
+EV_COLORS = ['#4fc3f7', '#81c784', '#f06292', '#ba68c8', '#ffd54f']
+
+# loss ---------------------------------------------------------------------------------------
+if 'loss' in axes:
+    ax = axes['loss']
+    vals = []
+    # scaled to the training-loss rolling mean and the evals, not the raw samples: the scatter
+    # of single STEP means is ~0.1 nats, wider than the eval changes this panel is read for
+    if 'loss' in cols:
+        y = cols['loss']
+        ax.plot(step, y, '.', color='w', markersize=1, alpha=0.3, label='train loss')
+        rx, ry = roll(step, y, args.smooth)
+        ax.plot(rx, ry, '-', color='w', linewidth=1.0, alpha=0.8, label=f'train ({args.smooth})')
+        vals += list(ry)
+    for i, (k, a) in enumerate(sorted(evw.items())):
+        if a.size:
+            ax.plot(a[:, 0], a[:, 1], '--', color=EV_COLORS[i % 5], linewidth=0.8, alpha=0.7,
+                    label=f'EVALW {k} cold')
+            ax.plot(a[:, 0], a[:, 2], ':', color=EV_COLORS[i % 5], linewidth=0.8, alpha=0.7,
+                    label=f'EVALW {k} warm')
+            vals += list(a[:, 1]) + list(a[:, 2])
+    for i, (k, a) in enumerate(sorted(ev.items())):
+        if not a.size:
+            continue
+        c = EV_COLORS[i % 5]
+        ax.plot(a[:, 0], a[:, 1], 'o-', color=c, markersize=3, linewidth=1.0, label=f'EVAL {k}')
+        ax.plot(a[:, 0], a[:, 2], '-', color=c, linewidth=0.6, alpha=0.4, label=f'EVAL {k} median')
+        vals += list(a[:, 1]) + list(a[:, 2])
+        b = int(np.argmin(a[:, 1]))
+        ax.plot(a[b, 0], a[b, 1], '*', color='#ffeb3b', markersize=11, zorder=5)
+        ax.annotate(f'best {a[b, 1]:.4f}\n@ {_fmt_step(a[b, 0])}', (a[b, 0], a[b, 1]),
+                    textcoords='offset points', xytext=(0, -28), ha='center', fontsize=8,
+                    color='#ffeb3b', arrowprops=dict(arrowstyle='-', color='#ffeb3b', alpha=0.5))
+        if b != a.shape[0] - 1:
+            ax.annotate(f'{a[-1, 1]:.4f}', (a[-1, 0], a[-1, 1]), textcoords='offset points',
+                        xytext=(4, 6), fontsize=8, color=c)
+    if vals:
+        lo, hi = float(np.nanmin(vals)), float(np.nanmax(vals))
+        pad = 0.08 * (hi - lo or 1.0)
+        ax.set_ylim(lo - pad, hi + pad)
+    style(ax, 'loss (nats/token)')
+    legend(ax)
+
+# distance (EVALB) ---------------------------------------------------------------------------
+if 'distance' in axes:
+    ax = axes['distance']
+    k = sorted(k for k, v in evb.items() if v)[0]
+    rows = evb[k]
+    names = [n for n, _ in rows[-1][1]]
+    s = np.array([r[0] for r in rows])
+    band = {n: np.array([dict(r[1]).get(n, np.nan) for r in rows]) for n in names}
+    hs = ax.plot(s, band[names[0]], 'o-', color='#4fc3f7', markersize=2.5, linewidth=1.0,
+                 label=f'tokens {names[0]} (left)')
+    style(ax, f'tokens {names[0]}', '#4fc3f7')
+    if len(names) > 1:
+        t = twin(ax, '#f48fb1')
+        for n, c in zip(names[1:], ['#f48fb1', '#ce93d8', '#ffcc80']):
+            hs += t.plot(s, band[n], 'o-', color=c, markersize=2.5, linewidth=1.0,
+                         label=f'tokens {n} (right)')
+        t.set_ylabel('tokens ' + ' / '.join(names[1:]), fontsize=9)
+    legend(ax, hs)
+    ax.set_title(f'EVALB {k}: loss by position in the document', fontsize=8, loc='left', pad=2)
+
+# optimizer ----------------------------------------------------------------------------------
+if 'optimizer' in axes:
+    ax = axes['optimizer']
+    hs = []
+    if 'grad' in cols:
+        hs += ax.plot(step, cols['grad'], '.', color='y', markersize=1, alpha=0.6, label='grad')
+        top = ylim_top(cols['grad'], 'grad')
+        if top:
+            ax.set_ylim(0, top)
+    style(ax, 'grad norm', 'y')
+    if 'lr' in cols:
+        t = twin(ax, 'c')
+        hs += t.plot(step, cols['lr'], '-', color='c', linewidth=1.5, alpha=0.8, label='lr')
+        t.set_ylim(0, np.nanmax(cols['lr']) * 1.1 or 1)
+        t.set_ylabel('lr', fontsize=9)
+        t.yaxis.set_major_formatter(ticker.FormatStrFormatter('%g'))
+    if 'mom' in cols:
+        t = twin(ax, '#ff8a65', offset=0.06 if 'lr' in cols else 0.0)
+        hs += t.plot(step, cols['mom'], '-', color='#ff8a65', linewidth=1.2, alpha=0.8,
+                     label='mom')
+        t.set_ylim(0, max(1.0, np.nanmax(cols['mom']) * 1.05))
+        t.set_ylabel('momentum', fontsize=9)
+    legend(ax, hs)
+
+# state --------------------------------------------------------------------------------------
+if 'state' in axes:
+    ax = axes['state']
+    hs = []
+    if 'dff_std' in cols:
+        hs += ax.plot(step, cols['dff_std'], '-', color='r', linewidth=1.0, alpha=0.6, label='dff_std')
+    if 'dff_mean' in cols:
+        hs += ax.plot(step, cols['dff_mean'], '-', color='#64b5f6', linewidth=1.0, alpha=0.6,
+                      label='dff_mean')
+    top = ylim_top(cols['dff_std'], 'dff_std') if 'dff_std' in cols else None
+    top = max(top or 0, np.nanmax(cols['dff_mean']) * 1.05 if 'dff_mean' in cols else 0) or 1.0
+    bot = min(0.0, np.nanmin(cols['dff_mean']) * 1.05) if 'dff_mean' in cols else 0.0
+    if bot < 0:                         # a negative mean has to read as negative
+        bot = min(bot, -0.15 * top)
+        ax.axhline(0, color='w', linewidth=0.5, alpha=0.3)
+    ax.set_ylim(bot, top)
+    style(ax, 'dff std / mean', 'r')
+    if 'dff_max' in cols:
+        t = twin(ax, 'm')
+        hs += t.plot(step, cols['dff_max'], '-', color='m', linewidth=0.8, alpha=0.5, label='dff_max')
+        t.set_ylim(0, ylim_top(cols['dff_max'], 'dff_max') or 1)
+        t.set_ylabel('dff_max', fontsize=9)
+    legend(ax, hs)
+
+# generation ---------------------------------------------------------------------------------
+if 'generation' in axes:
+    ax = axes['generation']
+    hs = []
+    if gs.size and np.isfinite(gs[:, 4]).any():
+        hs += ax.plot(gs[:, 0], gs[:, 4], '.', color='#aed581', markersize=2, alpha=0.5,
+                      label='min_p')
+        rx, ry = roll(gs[:, 0], gs[:, 4], 10)
+        hs += ax.plot(rx, ry, '-', color='#aed581', linewidth=1.5, label='min_p (10)')
+        ok = gs[:, 4][np.isfinite(gs[:, 4])]
+        ax.set_ylim(0, np.percentile(ok, 99.5) * 1.15)
+        ax.yaxis.set_major_formatter(ticker.FormatStrFormatter('%g'))
+    style(ax, 'min_p (lower = better)', '#aed581')
+    t = twin(ax, '#ffb74d')
+    if gs.size:
+        rx, ry = roll(gs[:, 0], gs[:, 2], 15)
+        hs += t.plot(rx, ry, '-', color='#ffb74d', linewidth=1.0, alpha=0.8,
+                     label='GENSCORE fluency % (15; its nats rescaled)')
+    for i, (k, a) in enumerate(sorted(eg.items())):
+        if a.size:
+            hs += t.plot(a[:, 0], a[:, 2], 's-', color=EV_COLORS[i % 5], markersize=2.5,
+                         linewidth=0.8, label=f'EVALG {k} fluency %')
+    t.set_ylabel('fluency %', fontsize=9)
+    legend(ax, hs)
+
+# eval diagnostics ---------------------------------------------------------------------------
+if 'diag' in axes:
+    ax = axes['diag']
+    hs = []
+    for i, (k, a) in enumerate(sorted(evw.items())):
+        if a.size:
+            hs += ax.plot(a[:, 0], a[:, 3], 'o-', color=EV_COLORS[i % 5], markersize=2.5,
+                          linewidth=1.0, label=f'warm penalty {k}')
+            ax.annotate(f'{a[-1, 3]:+.4f}', (a[-1, 0], a[-1, 3]), textcoords='offset points',
+                        xytext=(4, 4), fontsize=8, color=EV_COLORS[i % 5])
+    style(ax, 'warm - cold (nats)', EV_COLORS[0])
+    t = twin(ax, '#ef9a9a')
+    for k, a in sorted(ev.items()):
+        if a.size:
+            hs += t.plot(a[:, 0], a[:, 3], 'x-', color='#ef9a9a', markersize=3, linewidth=0.7,
+                         alpha=0.8, label=f'runaway % {k}')
+    if gs.size:
+        rx, ry = roll(gs[:, 0], 100 * gs[:, 3], 15)
+        hs += t.plot(rx, ry, '-', color='#ce93d8', linewidth=1.0, alpha=0.8, label='rep1 % (15)')
+    t.set_ylim(bottom=0)
+    t.set_ylabel('%', fontsize=9)
+    legend(ax, hs)
+
+# data ---------------------------------------------------------------------------------------
+if 'data' in axes:
+    ax = axes['data']
+    hs = []
+    for k in [k for k in _data_cols if k.startswith('ep_')]:
+        hs += ax.plot(step, cols[k], '-', color='#80deea', linewidth=1.2, alpha=0.8, label=k)
+    style(ax, 'passes (ep_*)', '#80deea')
+    off = 0.0
+    exs = [k for k in _data_cols if k.startswith('ex_')]
+    if exs:
+        t = twin(ax, '#b0bec5')
+        for k in exs:
+            hs += t.plot(step, cols[k], '-', color='#b0bec5', linewidth=1.0, alpha=0.6, label=k)
+        t.set_ylabel('examples', fontsize=9)
+        off = 0.06
+    # steps/s from the wall clock, per STEP interval; intervals across a restart are dropped
+    try:
+        tw = np.array([datetime.datetime.strptime(w, '%Y-%m-%d %H:%M:%S.%f').timestamp()
+                       if w else np.nan for w in walls])
+        ds, dt = np.diff(step), np.diff(tw)
+        sps = np.where((ds > 0) & (dt > 0) & (dt < 600), ds / np.where(dt > 0, dt, 1), np.nan)
+        if np.isfinite(sps).any():
+            t = twin(ax, '#fff59d', offset=off)
+            rx, ry = roll(step[1:], sps, 10)
+            hs += t.plot(rx, ry, '-', color='#fff59d', linewidth=1.0, alpha=0.8, label='steps/s')
+            t.set_ylim(0, np.nanpercentile(sps, 99) * 1.2)
+            t.set_ylabel('steps/s', fontsize=9)
+    except ValueError:
+        pass
+    legend(ax, hs, 'upper left')
+
+# other STEP columns -------------------------------------------------------------------------
+if 'other' in axes:
+    ax = axes['other']
+    hs = []
+    mags = {k: np.nanmedian(np.abs(cols[k])) for k in _other}
+    big = max(mags.values())
+    t = None
+    for i, k in enumerate(_other):
+        c = EV_COLORS[i % 5]
+        if big and mags[k] < big / 20:          # an order of magnitude apart: right axis
+            t = t or twin(ax, '#bdbdbd')
+            hs += t.plot(step, cols[k], '-', color=c, linewidth=1.0, alpha=0.8, label=k + ' (right)')
+        else:
+            hs += ax.plot(step, cols[k], '-', color=c, linewidth=1.0, alpha=0.8, label=k)
+    style(ax, 'other STEP columns')
+    legend(ax, hs)
+
+# restarts -----------------------------------------------------------------------------------
+for s, _ in restarts:
+    for p, ax in axes.items():
+        if p != 'restarts':
+            ax.axvline(s, color='#bdbdbd', linestyle=':', linewidth=0.8, alpha=0.6)
+if restarts:
+    ax = axes['restarts']
+    ax.set_yticks([])
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    for s, changed in restarts:
+        label = ', '.join(changed) if changed else 'restart'
+        label = label if len(label) <= 42 else label[:41] + '…'     # fits the 2.1 in lane
+        ax.plot([s, s], [0, 0.06], '-', color='#bdbdbd', linewidth=1.0)
+        ax.text(s, 0.08, label, rotation=90, va='bottom', ha='center', fontsize=6.5,
+                color='#e0e0e0')
+    ax.set_ylim(0, 1)
+    ax.set_title('restarts: arguments changed', fontsize=8, loc='left', pad=2)
+
+# x axis, title ------------------------------------------------------------------------------
+last = panels[-1]
+for p in panels:
+    if p != last:
+        axes[p].tick_params(labelbottom=False)
+axes[last].set_xlabel('step')
+axes[last].xaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: _fmt_step(v)))
+axes[panels[0]].set_xlim(x0, x1 + 0.01 * (x1 - x0))
+
+name = os.path.basename(args.log)
+name = name[4:] if name.startswith('exp.') else name
+head = f'{name}   step {step[-1]:,.0f}'
+try:
+    t0 = datetime.datetime.strptime(d['wall'][0], '%Y-%m-%d %H:%M:%S.%f')
+    t1 = datetime.datetime.strptime(d['wall'][-1], '%Y-%m-%d %H:%M:%S.%f')
+    head += (f'   {t1:%Y-%m-%d %H:%M}, {datetime.timedelta(seconds=int((t1 - t0).total_seconds()))} '
+             f'since step {d["step"][0]:,.0f}')
+except (ValueError, IndexError):
+    pass
+facts = []
+if _ev_main:
+    a = ev[_ev_main]
+    b = int(np.argmin(a[:, 1]))
+    facts.append(f'EVAL {_ev_main} {a[-1, 1]:.4f} @ {_fmt_step(a[-1, 0])} (best {a[b, 1]:.4f} @ '
+                 f'{_fmt_step(a[b, 0])})')
+    if _ev_main in evw and evw[_ev_main].size:
+        a = evw[_ev_main]
+        facts.append(f'cold {a[-1, 1]:.4f}, warm penalty {a[-1, 3]:+.4f}')
+    if evb.get(_ev_main):
+        facts.append('bands ' + ' / '.join(f'{v:.3f}' for _, v in evb[_ev_main][-1][1]))
+if gs.size and np.isfinite(gs[:, 4]).any():
+    ok = gs[:, 4][np.isfinite(gs[:, 4])]
+    facts.append(f'min_p {ok[-1]:.4f} (last 10: {ok[-10:].mean():.4f})')
+for k in ('lr', 'mom'):
+    if k in cols:
+        facts.append(f'{k} {cols[k][np.isfinite(cols[k])][-1]:g}')
+fig.suptitle(head + '\n' + '   ·   '.join(facts), fontsize=10, x=0.01, ha='left', y=0.995)
+fig.subplots_adjust(left=0.055, right=0.88, top=1 - 0.75 / fig.get_figheight(),
+                    bottom=0.45 / fig.get_figheight())
+
+if args.save:
+    fig.savefig(args.save, dpi=args.dpi, facecolor=fig.get_facecolor())
+    print('wrote', args.save)
+else:
+    plt.show()
