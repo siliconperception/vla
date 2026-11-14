@@ -797,8 +797,8 @@ parser.add_argument('--dw', default=0, type=int, metavar='N',
                          'updates over its path length (sum of |dw|: 1 is steady drift, 1/sqrt(K) pure '
                          'jitter), e the distance from the first '
                          '--weight_ema average relative to the weights. Exact for any optimizer (a copy '
-                         'of the weights is differenced each step); costs two copies of the weights in '
-                         'memory. 0 (default): off')
+                         'of the weights is differenced each step); three copies of the weights in host '
+                         'memory, one copy off the GPU per optimizer step. 0 (default): off')
 parser.add_argument('--weight_ema', default='300', metavar='T1,T2,...',
                     help='keep a running average of the weights (and BatchNorm statistics) with '
                          'each time constant T (optimizer updates), updated every update, saved in the '
@@ -8648,31 +8648,41 @@ _dw = None
 
 def _dw_tick(step):
     """--dw: after each optimizer step, the step's update per group; every N steps a DW line.
-    Per step only GPU work (no host sync): prev <- prev - w, its norms, prev <- w."""
+    The copies of the weights live in host memory (the GPU has no room to spare): each update
+    copies the weights to a host buffer once (one sync per optimizer step, every --bptt steps),
+    and the differences are taken there."""
     global _dw
     if not args.dw:
         return
     with torch.no_grad():
         ps = [p for p in _trainable if p.is_floating_point()]
-        cur = [p.detach() for p in ps]
+        G = len(_DW_GROUPS)
         if _dw is None:
             names = [_pname[id(p)] for p in ps]
             gi = [next(k for k, (_, r_) in enumerate(_DW_GROUPS) if re.match(r_, n)) for n in names]
-            dev = cur[0].device
-            _dw = dict(prev=[t.clone() for t in cur], anchor=[t.clone() for t in cur], names=names,
-                       gi=torch.tensor(gi, device=dev), path=torch.zeros(len(_DW_GROUPS) + 1, device=dev),
-                       rel=torch.zeros(len(_DW_GROUPS) + 1, device=dev), n=0)
+            host = lambda: [torch.empty(p.shape, dtype=torch.float32, pin_memory=torch.cuda.is_available()) for p in ps]
+            _dw = dict(cur=host(), prev=host(), anchor=host(), names=names, gi=torch.tensor(gi),
+                       path=torch.zeros(G + 1, dtype=torch.float64), rel=torch.zeros(G + 1, dtype=torch.float64), n=0)
+            for buf in (_dw['prev'], _dw['anchor']):
+                for b, p in zip(buf, ps):
+                    b.copy_(p.detach())
             return
-        D, G = _dw, len(_DW_GROUPS)
+        D = _dw
 
-        def gnorm(ts):                                  # per-tensor norms -> per group, and all
-            sq = torch.stack(torch._foreach_norm(ts)).float() ** 2
-            g = torch.zeros(G, device=sq.device).index_add_(0, D['gi'], sq)
+        def gnorm(sq):                                  # per-tensor squared norms -> per group, and all
+            sq = sq.double()
+            g = torch.zeros(G, dtype=torch.float64).index_add_(0, D['gi'], sq)
             return torch.cat([g, sq.sum()[None]]).sqrt()
+        sqn = lambda ts: torch.stack(torch._foreach_norm(ts)).double() ** 2
+        for b, p in zip(D['cur'], ps):
+            b.copy_(p.detach(), non_blocking=True)
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        cur = D['cur']
         torch._foreach_sub_(D['prev'], cur)
-        d = gnorm(D['prev'])
+        d = gnorm(sqn(D['prev']))
         torch._foreach_copy_(D['prev'], cur)
-        w = gnorm(cur)
+        w = gnorm(sqn(cur))
         D['path'] += d
         D['rel'] += d / w.clamp_min(1e-30)
         D['n'] += 1
@@ -8680,12 +8690,13 @@ def _dw_tick(step):
             return
         D['last'] = step
         torch._foreach_sub_(D['anchor'], cur)
-        net = gnorm(D['anchor'])
+        net = gnorm(sqn(D['anchor']))
         torch._foreach_copy_(D['anchor'], cur)
         e = None
         if _wema:
-            ema = _wema[next(iter(_wema))]                  # the first --weight_ema average
-            e = gnorm(torch._foreach_sub([ema[n] for n in D['names']], cur)) / w.clamp_min(1e-30)
+            ema = _wema[next(iter(_wema))]                  # the first --weight_ema average (on the GPU)
+            sq = torch.tensor([float((ema[n].float() - p.detach().float()).pow(2).sum()) for n, p in zip(D['names'], ps)])
+            e = gnorm(sq) / w.clamp_min(1e-30)
         u, r = (D['rel'] / D['n']).tolist(), (net / D['path'].clamp_min(1e-30)).tolist()
         e = e.tolist() if e is not None else None
         labels = [g for g, _ in _DW_GROUPS] + ['all']
