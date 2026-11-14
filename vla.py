@@ -790,6 +790,15 @@ parser.add_argument('--eval_recent', default=0, type=int, metavar='K',
                          'the model last read them), and K held-out ones: loss on them, on their '
                          'continuation after --eval_gen_prompt tokens, and EVALG delta from that '
                          'prefix -- does the model know what it read recently better than old?')
+parser.add_argument('--dw', default=0, type=int, metavar='N',
+                    help='DW line every N steps: how far the trainable weights move, per group (conv, qkv, '
+                         'mout, gate, dec, all): u the mean update (one per optimizer step, every --bptt '
+                         'steps) relative to the weights (|dw| / |w|), r the net move over the line\'s K '
+                         'updates over its path length (sum of |dw|: 1 is steady drift, 1/sqrt(K) pure '
+                         'jitter), e the distance from the first '
+                         '--weight_ema average relative to the weights. Exact for any optimizer (a copy '
+                         'of the weights is differenced each step); costs two copies of the weights in '
+                         'memory. 0 (default): off')
 parser.add_argument('--weight_ema', default='300', metavar='T1,T2,...',
                     help='keep a running average of the weights (and BatchNorm statistics) with '
                          'each time constant T (optimizer updates), updated every update, saved in the '
@@ -8632,6 +8641,60 @@ if _wema:
 _loaded_ckpt = None
 
 
+_DW_GROUPS = (('conv', r'cd\.\d+\.mix\.'), ('qkv', r'cd\.\d+\.(qkv|qc)\.'), ('mout', r'cd\.\d+\.out\.'),
+              ('gate', r'cd\.\d+\.(gates|lam)'), ('dec', r''))     # dec: everything else
+_dw = None
+
+
+def _dw_tick(step):
+    """--dw: after each optimizer step, the step's update per group; every N steps a DW line.
+    Per step only GPU work (no host sync): prev <- prev - w, its norms, prev <- w."""
+    global _dw
+    if not args.dw:
+        return
+    with torch.no_grad():
+        ps = [p for p in _trainable if p.is_floating_point()]
+        cur = [p.detach() for p in ps]
+        if _dw is None:
+            names = [_pname[id(p)] for p in ps]
+            gi = [next(k for k, (_, r_) in enumerate(_DW_GROUPS) if re.match(r_, n)) for n in names]
+            dev = cur[0].device
+            _dw = dict(prev=[t.clone() for t in cur], anchor=[t.clone() for t in cur], names=names,
+                       gi=torch.tensor(gi, device=dev), path=torch.zeros(len(_DW_GROUPS) + 1, device=dev),
+                       rel=torch.zeros(len(_DW_GROUPS) + 1, device=dev), n=0)
+            return
+        D, G = _dw, len(_DW_GROUPS)
+
+        def gnorm(ts):                                  # per-tensor norms -> per group, and all
+            sq = torch.stack(torch._foreach_norm(ts)).float() ** 2
+            g = torch.zeros(G, device=sq.device).index_add_(0, D['gi'], sq)
+            return torch.cat([g, sq.sum()[None]]).sqrt()
+        torch._foreach_sub_(D['prev'], cur)
+        d = gnorm(D['prev'])
+        torch._foreach_copy_(D['prev'], cur)
+        w = gnorm(cur)
+        D['path'] += d
+        D['rel'] += d / w.clamp_min(1e-30)
+        D['n'] += 1
+        if step - D.setdefault('last', step - D['n'] * max(1, args.bptt)) < args.dw:
+            return
+        D['last'] = step
+        torch._foreach_sub_(D['anchor'], cur)
+        net = gnorm(D['anchor'])
+        torch._foreach_copy_(D['anchor'], cur)
+        e = None
+        if _wema:
+            ema = _wema[next(iter(_wema))]                  # the first --weight_ema average
+            e = gnorm(torch._foreach_sub([ema[n] for n in D['names']], cur)) / w.clamp_min(1e-30)
+        u, r = (D['rel'] / D['n']).tolist(), (net / D['path'].clamp_min(1e-30)).tolist()
+        e = e.tolist() if e is not None else None
+        labels = [g for g, _ in _DW_GROUPS] + ['all']
+        order = [len(labels) - 1] + list(range(len(labels) - 1))      # all first
+        _emit(f'DW step {step:10} K {D["n"]}' + ''.join(
+            f' | {labels[k]} u {u[k]:.2e} r {r[k]:.3f}' + (f' e {e[k]:.1e}' if e is not None else '') for k in order))
+        D['path'].zero_(); D['rel'].zero_(); D['n'] = 0
+
+
 def _wema_step():
     with torch.no_grad():
         for T, (e, live) in _wema_lists.items():
@@ -9669,6 +9732,7 @@ try:
                             p.grad.mul_(args.clip / gnorm)
                 optimizer.step()
                 _wema_step()
+                _dw_tick(i)
                 _pt('optimizer')
                 # the state carried on: the window again with the updated weights, eval-mode BN
                 model.eval()
@@ -9744,6 +9808,7 @@ try:
                     _win_opt.step()
                     _win_opt.zero_grad()
                 _wema_step()
+                _dw_tick(i)
                 _pt('optimizer')
                 # recompute this step's (--bptt: the block's) states with the updated weights
                 # (eval-mode BatchNorm), so the state carried forward is the one the model would
