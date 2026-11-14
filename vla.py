@@ -208,7 +208,7 @@ class HFTokenizer:
 
     def __init__(self, repo, vocab_size):
         from transformers import AutoTokenizer
-        self.tok = AutoTokenizer.from_pretrained(repo)
+        self.tok = AutoTokenizer.from_pretrained(repo, clean_up_tokenization_spaces=False)   # BPE: never applied
         self.tok.model_max_length = int(1e12)   # recurrent: no context window, never truncate
         self.vocab_size = vocab_size            # the embedding's rows, not len(tokenizer)
 
@@ -252,6 +252,27 @@ def _truncate(prob):
     if args.min_p:
         prob = prob * (prob >= args.min_p * prob.max(dim=-1, keepdim=True).values)
     return prob
+
+
+def _gen_block(src, how, prompt, out):
+    """--generate: the prompt and the continuation as delimited blocks, with their line breaks,
+    paragraphs wrapped to the terminal (at most 100 columns); bold / dim in a terminal."""
+    import shutil, textwrap
+    W = max(40, min(100, shutil.get_terminal_size((100, 24)).columns))
+    tty = sys.stdout.isatty()
+    b, d, z = ('\033[1m', '\033[2m', '\033[0m') if tty else ('', '', '')
+
+    def body(ids):
+        t = ''.join(c if c in '\n\t' or c.isprintable() else DOT_TEXT for c in _decode_plain(ids))
+        return '\n'.join(textwrap.fill(l, W, replace_whitespace=False, drop_whitespace=True) if l.strip() else ''
+                          for l in t.strip('\n').lstrip(' ').split('\n'))
+
+    def rule(label=''):
+        label = f'── {label} ' if label else ''
+        return d + label + '─' * max(4, W - len(label)) + z
+    p = body(prompt)
+    return '\n'.join([rule(src), rule('prompt'), b + p + z if p else d + '(none: the model starts from a reset state)' + z,
+                      rule('generated: ' + how), body(out), rule()])
 
 
 def _render(ids):
@@ -1347,7 +1368,11 @@ if args.seed is None:
     args.seed = int.from_bytes(os.urandom(4), byteorder='big')
     print('seed', args.seed)
 torch.manual_seed(args.seed)
-print(args)
+if args.generate:                # --generate: only the text (and a one-line header), not the whole configuration
+    import transformers
+    transformers.utils.logging.disable_progress_bar()
+else:
+    print(args)
 # a resumed run's log starts with the checkpoint's log, so chart.py sees one sequence
 if _loaded_ckpt is not None and args.log != os.devnull and _loaded_ckpt.get('log'):
     with open(args.log, 'a') as f:
@@ -5756,8 +5781,13 @@ if args.generate:
         print('WARNING: --generate without --load/--pretrained is running an untrained model')
     prompt = _prompt_ids(args.prompt)
     if not args.prompt_tune:
-        print(_render(prompt + model.generate(prompt, args.n, temperature=args.temperature,
-                                              image=_image)))
+        out = model.generate(prompt, args.n, temperature=args.temperature, image=_image)
+        src = args.pretrained or args.load or 'untrained'
+        step = f' step {int(_loaded_ckpt["step"]):,}' if (_loaded_ckpt or {}).get('step') is not None else ''
+        how = (f'{len(out)} tokens, temperature {args.temperature:g}' +
+               (f', min_p {args.min_p:.3f}' if args.min_p else '') + (f', top_k {args.top_k}' if args.top_k else '') +
+               (f', EMA {args.use_ema}' if args.use_ema else ', live weights') + f', seed {args.seed}')
+        print(_gen_block(f'{os.path.basename(str(src))}{step}', how, prompt, out), flush=True)
         raise SystemExit(0)
     # --prompt_tune: the start state tuned on --prompt (as in --prompt_tune's TUNE), then the
     # prompt read from it; the cold continuation (zero state) with the same seed, to compare
