@@ -30,7 +30,10 @@
 #   generation GENSCORE min_p (left), GENSCORE / EVALG fluency % (right)
 #   eval diag  EVALW warm penalty (left), EVAL runaway % and GENSCORE rep1 % (right)
 #   data       ep_* passes (left), ex_* examples and steps/s from the wall clock (right)
-#   other      any STEP column not named above (win*, loss_<corpus>, ...), so nothing is dropped
+#   other      any STEP column not named above (tau, beta, win*, loss_<corpus>, ...), so nothing is dropped
+#   dw         DW lines: per weight group, u the mean update per optimizer step relative to the weights
+#              (left, log) and r net move / path length (right; dotted, with the 1/sqrt(K) jitter floor)
+# --view default draws restarts, loss, optimizer, other and dw; --view all draws every panel.
 # A dotted vertical line marks every restart (STARTUP) on every panel.
 
 import argparse
@@ -60,6 +63,8 @@ parser.add_argument('--smooth', default=20, type=int,
                     help='rolling-mean window over STEP samples for the training loss line')
 parser.add_argument('--no-restarts', dest='restarts', default=True, action='store_false',
                     help='do not mark the restarts')
+parser.add_argument('--view', default='default', choices=['default', 'all'],
+                    help='default: restarts, loss, grad/lr, tau (other STEP columns) and DW; all: every panel')
 parser.add_argument('--save', default=None, help='write the chart to this file instead of showing it')
 parser.add_argument('--dpi', default=110, type=int, help='--save resolution')
 args = parser.parse_args()
@@ -103,6 +108,8 @@ gs_pat = re.compile(r'^GENSCORE\s+step\s+(\d+).*?nats\s+' + _NUM + r'\s+fluency\
 eg_pat = re.compile(r'^EVALG\s+step\s+(\d+)\s+corpus\s+(\S+).*?\snats\s+' + _NUM + r'.*?fluency\s+'
                     + _NUM + '%')
 st_pat = re.compile(r'^STARTUP\s+step\s+(\d+)')
+dw_pat = re.compile(r'^DW\s+step\s+(\d+)\s+K\s+(\d+)\s+(.*)')
+dwg_pat = re.compile(r'\|\s*(\w+)\s+u\s+' + _NUM + r'\s+r\s+' + _NUM + r'\s+e\s+' + _NUM)
 
 # arguments that change at a restart without changing the training
 _ARG_NOISE = {'seed', 'load', 'save', 'log', 'min_p', 'decay_start', 'mom_start', 'run_steps',
@@ -114,6 +121,7 @@ _ARG_NOISE = {'seed', 'load', 'save', 'log', 'min_p', 'decay_start', 'mom_start'
 def parselog(fn):
     rows, steps, walls = [], [], []
     ev, evw, evb, gs, eg = {}, {}, {}, [], {}
+    dw = {}                                     # step -> (K, {group: (u, r, e)}); a resume repeats lines
     starts, argsets = [], []
     with open(fn, errors='replace') as f:
         for l in f:
@@ -170,6 +178,12 @@ def parselog(fn):
                 gs.append((float(m.group(1)), float(m.group(2)), float(m.group(3)), float(m.group(4)),
                            float(m.group(5)) if m.group(5) else np.nan))
                 continue
+            m = dw_pat.match(l)
+            if m:
+                g = {n: (float(u), float(r), float(e)) for n, u, r, e in dwg_pat.findall(' ' + m.group(3))}
+                if g:
+                    dw[float(m.group(1))] = (int(m.group(2)), g)
+                continue
             m = eg_pat.match(l)
             if m:
                 eg.setdefault(m.group(2), []).append((float(m.group(1)), float(m.group(3)),
@@ -197,7 +211,7 @@ def parselog(fn):
         restarts.append((s, changed))
     return dict(step=np.array(steps, dtype=float)[args.head:], wall=np.array(walls)[args.head:],
                 cols=cols, ev=ev, evw=evw, evb=evb, gs=np.array(gs, dtype=float).reshape(-1, 5),
-                eg=eg, restarts=restarts)
+                eg=eg, restarts=restarts, dw=dict(sorted(dw.items())))
 
 
 print('loading', args.log)
@@ -294,6 +308,7 @@ eg = {k: _arr(v) for k, v in d['eg'].items()}
 evb = {k: [(s, b) for s, b in v if x0 <= s <= x1] for k, v in d['evb'].items()}
 gs = d['gs'][_in(d['gs'][:, 0])] if d['gs'].size else d['gs']
 restarts = [(s, c) for s, c in d['restarts'] if x0 < s <= x1] if args.restarts else []
+dw = {s: v for s, v in d['dw'].items() if x0 <= s <= x1}
 
 
 def roll(x, y, w):
@@ -315,7 +330,7 @@ def _fmt_step(s):
 # ── layout ────────────────────────────────────────────────────────────────────
 
 KNOWN = {'loss', 'grad', 'lr', 'mom', 'dff_mean', 'dff_std', 'dff_max'}
-_data_cols = [k for k in cols if re.match(r'(ex|ep)_', k)]
+_data_cols = [k for k in cols if re.match(r'(ex|ep|tok)_', k)]
 _other = [k for k in cols if k not in KNOWN and k not in _data_cols]
 _ev_main = sorted(k for k, a in ev.items() if a.size)[0] if any(a.size for a in ev.values()) else None
 _have = dict(
@@ -328,10 +343,14 @@ _have = dict(
     diag=any(a.size for a in evw.values()) or _ev_main is not None,
     data=bool(_data_cols) or walls.size > 1,
     other=bool(_other),
+    dw=bool(dw),
 )
-panels = [p for p, h in _have.items() if h]
+_VIEW = dict(default=('restarts', 'loss', 'optimizer', 'other', 'dw'))
+panels = [p for p, h in _have.items() if h and (args.view == 'all' or p in _VIEW[args.view])]
+if not panels:
+    raise SystemExit('nothing to draw')
 HEIGHT = dict(restarts=2.1, loss=3.6, distance=2.2, optimizer=2.2, state=2.0, generation=2.2, diag=2.0, data=1.8,
-              other=2.0)
+              other=2.0, dw=2.6)
 
 plt.style.use('dark_background')
 fig = plt.figure(figsize=(15, 1.2 + sum(HEIGHT[p] for p in panels)))
@@ -532,7 +551,7 @@ if 'data' in axes:
         hs += ax.plot(step, cols[k], '-', color='#80deea', linewidth=1.2, alpha=0.8, label=k)
     style(ax, 'passes (ep_*)', '#80deea')
     off = 0.0
-    exs = [k for k in _data_cols if k.startswith('ex_')]
+    exs = [k for k in _data_cols if k.startswith(('ex_', 'tok_'))]
     if exs:
         t = twin(ax, '#b0bec5')
         for k in exs:
@@ -571,6 +590,35 @@ if 'other' in axes:
             hs += ax.plot(step, cols[k], '-', color=c, linewidth=1.0, alpha=0.8, label=k)
     style(ax, 'other STEP columns')
     legend(ax, hs)
+
+# DW: weight movement per group ----------------------------------------------------------------
+DW_COLORS = dict(all='w', conv='#4fc3f7', qkv='#81c784', mout='#f06292', gate='#ffd54f', dec='#ba68c8')
+if 'dw' in axes:
+    ax = axes['dw']
+    hs = []
+    s = np.array(list(dw))
+    groups = []
+    for _, g in dw.values():
+        groups += [n for n in g if n not in groups]
+    t = twin(ax, '#bdbdbd')
+    for i, n in enumerate(groups):
+        c = DW_COLORS.get(n, EV_COLORS[i % 5])
+        u = np.array([g.get(n, (np.nan,) * 3)[0] for _, g in dw.values()])
+        r = np.array([g.get(n, (np.nan,) * 3)[1] for _, g in dw.values()])
+        hs += ax.plot(s, u, 'o-', color=c, markersize=2.5, linewidth=1.3 if n == 'all' else 1.0, label=n)
+        t.plot(s, r, ':', color=c, linewidth=0.9, alpha=0.7)
+    K = np.array([k for k, _ in dw.values()], dtype=float)
+    hs += t.plot(s, 1 / np.sqrt(K), '--', color='#bdbdbd', linewidth=0.7, alpha=0.6, label='r jitter floor')
+    ax.set_yscale('log')
+    lo, hi = ax.get_ylim()
+    ax.set_ylim(lo, hi * 4)                     # headroom for the legend
+    t.set_ylim(0, 1.05)
+    t.set_ylabel('r  net / path (dotted)', fontsize=9)
+    style(ax, 'u  |dw| / |w| per update', 'w')
+    ax.yaxis.set_minor_locator(ticker.LogLocator(subs='auto'))
+    ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=len(hs))
+    ax.set_title('DW: weight movement per group (u solid, left log; r dotted, right)', fontsize=8,
+                 loc='left', pad=2)
 
 # restarts -----------------------------------------------------------------------------------
 for s, _ in restarts:
