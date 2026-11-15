@@ -516,6 +516,11 @@ parser.add_argument('--bn_frozen', action='store_true',
                          'would run')
 parser.add_argument('--bn_momentum', default=0.1, type=float,
                     help='ContextCNN BatchNorm running-statistics momentum (0 = cumulative)')
+parser.add_argument('--cd_out_init', default=0.0, type=float, metavar='F',
+                    help='--convdelta with --cd_mem_res: start each block\'s memory read-out (out) at F x '
+                         'PyTorch\'s default init instead of zero (bias zero), so q, k, v and the gates get a '
+                         'gradient from the first step (a zero read-out is a saddle that plain SGD leaves '
+                         'slowly without BatchNorm). 0 (default): zero')
 parser.add_argument('--init',       default='zero', choices=['zero', 'gaussian', 'relu'],
                     help='DFF register value at every example start (see --continuous)')
 parser.add_argument('--reset_scale', default=0.0, type=float, metavar='F',
@@ -2085,8 +2090,11 @@ class ConvDeltaBlock(nn.Module):
             self.lam.requires_grad_(False)
         self.out = nn.Conv2d((H + self.fw) * d, C, 1)
         if self.mem_res:             # (no add here: the default init, else the convs see a constant)
-            with torch.no_grad():
-                self.out.weight.zero_()
+            with torch.no_grad():    # --cd_out_init F: F x the default init instead of zero (bias zero)
+                if getattr(args, 'cd_out_init', 0):
+                    self.out.weight.mul_(args.cd_out_init)
+                else:
+                    self.out.weight.zero_()
                 self.out.bias.zero_()
 
     @property
