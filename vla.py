@@ -797,6 +797,18 @@ parser.add_argument('--eval_recent', default=0, type=int, metavar='K',
                          'the model last read them), and K held-out ones: loss on them, on their '
                          'continuation after --eval_gen_prompt tokens, and EVALG delta from that '
                          'prefix -- does the model know what it read recently better than old?')
+parser.add_argument('--sharp', default=0, type=int, metavar='N',
+                    help='SHARP line every N steps (--convdelta; the first at the first --bptt window): the '
+                         'sharpness of Cohen et al. 2021 (arXiv 2103.00065), the top eigenvalue of the training '
+                         'loss Hessian on that window, by Lanczos on central-difference Hessian-vector '
+                         'products (two gradients each; exact first-order backward, so every custom op works), '
+                         'in the coordinates the optimizer steps in (each group scaled by its lr). lam is it '
+                         'in units of the base lr, eta*lam = lr x lam, stable for SGD while eta*lam < '
+                         '2 (1 + momentum). The weights, buffers and RNG are restored after; costs 2 x '
+                         '--sharp_iters forward+backward windows')
+parser.add_argument('--sharp_iters', default=20, type=int, help='--sharp: Lanczos iterations')
+parser.add_argument('--sharp_eps', default=1e-3, type=float,
+                    help='--sharp: the finite-difference step, relative to the norm of the weights')
 parser.add_argument('--dw', default=0, type=int, metavar='N',
                     help='DW line every N steps: how far the trainable weights move, per group (conv, qkv, '
                          'mout, gate, dec, all): u the mean update (one per optimizer step, every --bptt '
@@ -8716,6 +8728,86 @@ def _dw_tick(step):
         D['path'].zero_(); D['rel'].zero_(); D['n'] = 0
 
 
+_sharp_last = None
+
+
+def _sharp_probe(step, Xb, Yb, Rb, start):
+    """--sharp: the top Hessian eigenvalue of this window's training loss (see --sharp), a SHARP line."""
+    global _sharp_last
+    if not args.sharp or (_sharp_last is not None and step - _sharp_last < args.sharp):
+        return
+    _sharp_last = step
+    t0 = time.time()
+    ps = [p for p in _trainable if p.is_floating_point()]
+    grp = {id(p): g for g in optimizer.param_groups for p in g['params']}
+    lr0 = optimizer.param_groups[0]['lr']
+    mom = optimizer.param_groups[0].get('momentum', 0.0) if args.optimizer == 'sgd' else 0.0
+    sc = [math.sqrt(grp[id(p)]['lr'] / lr0) if args.optimizer == 'sgd' else 1.0 for p in ps]
+    wd = [grp[id(p)].get('weight_decay', 0.0) if args.optimizer == 'sgd' else 0.0 for p in ps]
+    pin = torch.cuda.is_available()
+    w0 = [p.detach().float().cpu().pin_memory() if pin else p.detach().float().cpu().clone() for p in ps]
+    bufs = {n: b.detach().clone() for n, b in model.named_buffers()}
+    keep = [(b, k, getattr(b, k)) for b in model.cd for k in ('stats', 'tau_pl_kl') if hasattr(b, k)]
+    was = model.training
+    eps = args.sharp_eps * math.sqrt(sum(float(w.pow(2).sum()) for w in w0))
+
+    def grad_at(v, c):                  # gradient of the window's loss at w0 + c * scale * v
+        with torch.no_grad():
+            for p, w, x, k in zip(ps, w0, v, sc):
+                p.copy_((w + (c * k) * x).to(p.device, non_blocking=True))
+        model.train()
+        if args.bn_frozen:
+            for m in _bn_layers:
+                m.eval()
+        o = model.seq_forward(Xb, Rb, start)[0]
+        o = o.view(Xb.shape[0], args.bptt, *o.shape[1:])
+        tl = [torch.utils.checkpoint.checkpoint(_cd_losses, o[:, a:a + _CD_SLICE], Yb[:, a:a + _CD_SLICE],
+                                                use_reentrant=False)[0] for a in range(0, args.bptt, _CD_SLICE)]
+        g = torch.autograd.grad(torch.cat(tl).mean(), ps, allow_unused=True)
+        return [torch.zeros(p.shape) if x is None else x.detach().float().cpu() for p, x in zip(ps, g)]
+
+    lam, hist = float('nan'), []
+    dot = lambda a, b: sum(float((x * y).sum()) for x, y in zip(a, b))
+    try:
+        with torch.random.fork_rng(devices=[Xb.device] if Xb.device.type == 'cuda' else []):
+            torch.manual_seed(step)
+            v = [torch.randn(w.shape) for w in w0]
+            n = math.sqrt(dot(v, v))
+            v, vp, al, be = [x / n for x in v], None, [], []
+            for it in range(args.sharp_iters):    # Lanczos (no reorthogonalization: the top Ritz value is sound)
+                gp, gm = grad_at(v, eps), grad_at(v, -eps)
+                w = [k * (a - b) / (2 * eps) + (k * k * d) * x for a, b, x, k, d in zip(gp, gm, v, sc, wd)]
+                del gp, gm
+                if vp is not None:
+                    torch._foreach_add_(w, vp, alpha=-be[-1])
+                al.append(dot(w, v))
+                torch._foreach_add_(w, v, alpha=-al[-1])
+                T = torch.diag(torch.tensor(al, dtype=torch.float64))
+                if be:
+                    T += torch.diag(torch.tensor(be, dtype=torch.float64), 1) + torch.diag(torch.tensor(be, dtype=torch.float64), -1)
+                lam = float(torch.linalg.eigvalsh(T)[-1]) if all(map(math.isfinite, al)) else float('nan')
+                hist.append(lam)
+                b_ = math.sqrt(dot(w, w))
+                if not math.isfinite(lam) or b_ < 1e-12:
+                    break
+                be.append(b_)
+                vp, v = v, [x / b_ for x in w]
+    finally:
+        with torch.no_grad():
+            for p, w in zip(ps, w0):
+                p.copy_(w.to(p.device))
+            for n, b in model.named_buffers():
+                b.copy_(bufs[n])
+        for b, k, x in keep:             # the STEP / MEM line statistics of the training forward
+            setattr(b, k, x)
+        model.train(was)
+    conv = abs(hist[-1] - hist[-2]) / max(abs(hist[-1]), 1e-30) if len(hist) > 1 else float('nan')
+    lim = 2 * (1 + mom)
+    _emit(f'SHARP step {step:10} iters {len(hist)} | lam {lam:9.4f} | 2/lr {lim / lr0:9.4f} | eta*lam '
+          f'{lr0 * lam:7.4f} limit {lim:.2f} | conv {conv:.1e} | path ' +
+          ' '.join(f'{x:.3g}' for x in hist[::max(1, len(hist) // 5)]) + f' | wall {time.time() - t0:.0f}s')
+
+
 def _wema_step():
     with torch.no_grad():
         for T, (e, live) in _wema_lists.items():
@@ -9759,6 +9851,7 @@ try:
                 _wema_step()
                 _dw_tick(i)
                 _pt('optimizer')
+                _sharp_probe(i, Xb, Yb, Rb, _blk_start)
                 # the state carried on: the window again with the updated weights, eval-mode BN
                 model.eval()
                 with torch.no_grad():
