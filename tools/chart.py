@@ -64,7 +64,7 @@ parser.add_argument('--smooth', default=20, type=int,
 parser.add_argument('--no-restarts', dest='restarts', default=True, action='store_false',
                     help='do not mark the restarts')
 parser.add_argument('--view', default='default', choices=['default', 'all'],
-                    help='default: restarts, loss, grad/lr, tau (other STEP columns) and DW; all: every panel')
+                    help='default: restarts, loss, grad/lr, tau (other STEP columns), DW and SHARP; all: every panel')
 parser.add_argument('--save', default=None, help='write the chart to this file instead of showing it')
 parser.add_argument('--dpi', default=110, type=int, help='--save resolution')
 args = parser.parse_args()
@@ -109,6 +109,8 @@ eg_pat = re.compile(r'^EVALG\s+step\s+(\d+)\s+corpus\s+(\S+).*?\snats\s+' + _NUM
                     + _NUM + '%')
 st_pat = re.compile(r'^STARTUP\s+step\s+(\d+)')
 dw_pat = re.compile(r'^DW\s+step\s+(\d+)\s+K\s+(\d+)\s+(.*)')
+sh_pat = re.compile(r'^SHARP\s+step\s+(\d+).*?\blam\s+' + _NUM + r'.*?2/lr\s+' + _NUM + r'.*?eta\*lam\s+' + _NUM
+                    + r'\s+limit\s+' + _NUM + r'(?:.*?\|\s*lr\s+' + _NUM + r'\s+->\s+' + _NUM + ')?')
 dwg_pat = re.compile(r'\|\s*(\w+)\s+u\s+' + _NUM + r'\s+r\s+' + _NUM + r'\s+e\s+' + _NUM)
 
 # arguments that change at a restart without changing the training
@@ -122,6 +124,7 @@ def parselog(fn):
     rows, steps, walls = [], [], []
     ev, evw, evb, gs, eg = {}, {}, {}, [], {}
     dw = {}                                     # step -> (K, {group: (u, r, e)}); a resume repeats lines
+    sh = {}                                     # step -> (lam, 2/lr, eta*lam, limit, lr from, lr to, target)
     starts, argsets = [], []
     with open(fn, errors='replace') as f:
         for l in f:
@@ -184,6 +187,13 @@ def parselog(fn):
                 if g:
                     dw[float(m.group(1))] = (int(m.group(2)), g)
                 continue
+            m = sh_pat.match(l)
+            if m:
+                a = argsets[-1] if argsets else {}
+                tg = float(a['sharp_target']) if a.get('schedule', '').strip("'") == 'sharp' and \
+                    'sharp_target' in a else np.nan
+                sh[float(m.group(1))] = tuple(float(v) if v else np.nan for v in m.groups()[1:]) + (tg,)
+                continue
             m = eg_pat.match(l)
             if m:
                 eg.setdefault(m.group(2), []).append((float(m.group(1)), float(m.group(3)),
@@ -211,7 +221,8 @@ def parselog(fn):
         restarts.append((s, changed))
     return dict(step=np.array(steps, dtype=float)[args.head:], wall=np.array(walls)[args.head:],
                 cols=cols, ev=ev, evw=evw, evb=evb, gs=np.array(gs, dtype=float).reshape(-1, 5),
-                eg=eg, restarts=restarts, dw=dict(sorted(dw.items())))
+                eg=eg, restarts=restarts, dw=dict(sorted(dw.items())),
+                sh=np.array([(k,) + v for k, v in sorted(sh.items())], dtype=float).reshape(-1, 8))
 
 
 print('loading', args.log)
@@ -309,6 +320,7 @@ evb = {k: [(s, b) for s, b in v if x0 <= s <= x1] for k, v in d['evb'].items()}
 gs = d['gs'][_in(d['gs'][:, 0])] if d['gs'].size else d['gs']
 restarts = [(s, c) for s, c in d['restarts'] if x0 < s <= x1] if args.restarts else []
 dw = {s: v for s, v in d['dw'].items() if x0 <= s <= x1}
+sh = d['sh'][_in(d['sh'][:, 0])] if d['sh'].size else d['sh']
 
 
 def roll(x, y, w):
@@ -344,13 +356,14 @@ _have = dict(
     data=bool(_data_cols) or walls.size > 1,
     other=bool(_other),
     dw=bool(dw),
+    sharp=bool(sh.size),
 )
-_VIEW = dict(default=('restarts', 'loss', 'optimizer', 'other', 'dw'))
+_VIEW = dict(default=('restarts', 'loss', 'optimizer', 'other', 'dw', 'sharp'))
 panels = [p for p, h in _have.items() if h and (args.view == 'all' or p in _VIEW[args.view])]
 if not panels:
     raise SystemExit('nothing to draw')
 HEIGHT = dict(restarts=2.1, loss=3.6, distance=2.2, optimizer=2.2, state=2.0, generation=2.2, diag=2.0, data=1.8,
-              other=2.0, dw=2.6)
+              other=2.0, dw=2.6, sharp=2.4)
 
 plt.style.use('dark_background')
 fig = plt.figure(figsize=(15, 1.2 + sum(HEIGHT[p] for p in panels)))
@@ -620,6 +633,24 @@ if 'dw' in axes:
     ax.set_title('DW: weight movement per group (u solid, left log; r dotted, right)', fontsize=8,
                  loc='left', pad=2)
 
+# SHARP: top Hessian eigenvalue against the SGD limit ---------------------------------------------
+if 'sharp' in axes:
+    ax = axes['sharp']
+    s, lam, inv, el, lim, _, lr_to, tg = sh.T
+    hs = ax.plot(s, el, 'D-', color='w', markersize=4, linewidth=1.4, label='eta*lam')
+    if np.isfinite(tg).any():
+        hs += ax.step(s, tg, '--', where='post', color='#81c784', linewidth=1.1, label='target')
+    hs += ax.step(s, lim, ':', where='post', color='#e57373', linewidth=1.1, label='SGD limit 2(1+mom)')
+    t = twin(ax, '#ff8a65')
+    hs += t.plot(s, lam, 'o:', color='#ff8a65', markersize=3, linewidth=0.9, alpha=0.7, label='lam (right)')
+    ax.set_ylim(0, max(np.nanmax(el), np.nanmax(lim), np.nanmax(np.r_[tg, 0])) * 1.35)  # legend headroom
+    t.set_ylim(0, np.nanmax(lam) * 1.35)
+    t.set_ylabel('lam  top eigenvalue', fontsize=9)
+    style(ax, 'eta*lam', 'w')
+    ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=len(hs))
+    ax.set_title('SHARP: eta*lam against the target and the SGD limit (left); one-window Hessian top eigenvalue '
+                 'lam (dotted, right)', fontsize=8, loc='left', pad=2)
+
 # restarts -----------------------------------------------------------------------------------
 for s, _ in restarts:
     for p, ax in axes.items():
@@ -672,6 +703,8 @@ if _ev_main:
 if gs.size and np.isfinite(gs[:, 4]).any():
     ok = gs[:, 4][np.isfinite(gs[:, 4])]
     facts.append(f'min_p {ok[-1]:.4f} (last 10: {ok[-10:].mean():.4f})')
+if sh.size:
+    facts.append(f'lam {sh[-1, 1]:.2f}, eta*lam {sh[-1, 3]:.2f} @ {_fmt_step(sh[-1, 0])}')
 for k in ('lr', 'mom'):
     if k in cols:
         facts.append(f'{k} {cols[k][np.isfinite(cols[k])][-1]:g}')
