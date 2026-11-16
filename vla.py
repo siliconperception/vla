@@ -623,7 +623,7 @@ parser.add_argument('--batch',      default=250,  type=int, help='independent do
 parser.add_argument('--lr_max',     default=0.01, type=float, help='peak / constant lr')
 parser.add_argument('--lr_min',     default=1e-4, type=float, help='coswarm start lr')
 parser.add_argument('--lr_period',  default=20000, type=int, help='coswarm rise length in steps')
-parser.add_argument('--schedule',   default='coswarm', choices=['const', 'coswarm', 'decay', 'plateau', 'cyclic'],
+parser.add_argument('--schedule',   default='coswarm', choices=['const', 'coswarm', 'decay', 'plateau', 'cyclic', 'sharp'],
                     help='const: --lr_max throughout. cyclic: from --lr_min, a half-cosine (--lr_shape '
                          'linear: straight) rise to --lr_max over --lr_period steps, then down to --lr_min '
                          'and back up, --lr_period steps each way, for ever. coswarm: half-cosine rise from --lr_min '
@@ -635,7 +635,16 @@ parser.add_argument('--schedule',   default='coswarm', choices=['const', 'coswar
                          '--plateau_delta; never below --lr_final, and with --plateau_end never '
                          'above a log-linear fall from --lr_max (where the schedule began) to '
                          '--lr_final at that step, so it reaches --lr_final by then whatever the '
-                         'curve does')
+                         'curve does. sharp: from --lr_max, after each --sharp probe the lr moves to '
+                         'lr x (--sharp_target / (lr x lam))^--sharp_gain, geometrically over --sharp_ramp steps, '
+                         'so eta x lam is held near the target (an lr that follows the sharpness)')
+parser.add_argument('--sharp_target', default=3.0, type=float,
+                    help='--schedule sharp: the eta x lam to hold (plain SGD is stable below 2 (1 + momentum) on the '
+                         'full-batch Hessian; the one-window lam of --sharp reads higher)')
+parser.add_argument('--sharp_gain', default=0.5, type=float,
+                    help='--schedule sharp: the share (in log lr) of the way to the target each probe moves')
+parser.add_argument('--sharp_ramp', default=20000, type=int,
+                    help='--schedule sharp: steps over which the lr moves to its new value (geometric)')
 parser.add_argument('--lr_final',   default=1e-3, type=float, help='decay: final lr')
 parser.add_argument('--decay_steps', default=200000, type=int, help='decay: fall length in steps')
 parser.add_argument('--lr_shape', default='cos', choices=['cos', 'linear'],
@@ -798,7 +807,8 @@ parser.add_argument('--eval_recent', default=0, type=int, metavar='K',
                          'continuation after --eval_gen_prompt tokens, and EVALG delta from that '
                          'prefix -- does the model know what it read recently better than old?')
 parser.add_argument('--sharp', default=0, type=int, metavar='N',
-                    help='SHARP line every N steps (--convdelta; the first at the first --bptt window): the '
+                    help='SHARP line every N steps (--convdelta; at the first --bptt window, then the first after '
+                         'each multiple of N): the '
                          'sharpness of Cohen et al. 2021 (arXiv 2103.00065), the top eigenvalue of the training '
                          'loss Hessian on that window, by Lanczos on central-difference Hessian-vector '
                          'products (two gradients each; exact first-order backward, so every custom op works), '
@@ -1169,6 +1179,7 @@ _new_names = []              # regexes of parameters new on --load (not in the c
 _aud_switch = None           # --load with another --audio_encoder: (old, new)
 _start_step = 0
 _ckpt_plateau, _ckpt_log = None, ''
+_ckpt_sharpctl = None
 _start_exs = 0
 _start_toks = 0
 _start_exs_by = {}            # corpus -> examples trained, for the STEP ex_/ep_ columns
@@ -1215,6 +1226,7 @@ if _loaded_ckpt is not None:
     if 'full_crops' not in _saved and not any(a.startswith('--full_crops') for a in sys.argv):
         args.full_crops = 0.0         # trained before full views existed: keep its crops
     _start_step = int(_loaded_ckpt.get('step', 0))
+    _ckpt_sharpctl = _loaded_ckpt.get('sharpctl')    # (--schedule sharp)
     _ckpt_plateau = _loaded_ckpt.get('plateau')      # (--schedule plateau; the checkpoint is
     _ckpt_log = _loaded_ckpt.get('log') or ''        #  released before the schedule is built)
     _start_exs = int(_loaded_ckpt.get('examples', 0))
@@ -8734,8 +8746,8 @@ _sharp_last = None
 def _sharp_probe(step, Xb, Yb, Rb, start):
     """--sharp: the top Hessian eigenvalue of this window's training loss (see --sharp), a SHARP line."""
     global _sharp_last
-    if not args.sharp or (_sharp_last is not None and step - _sharp_last < args.sharp):
-        return
+    if not args.sharp or (_sharp_last is not None and step // args.sharp == _sharp_last // args.sharp):
+        return                          # the first window, then the first after each multiple of N
     _sharp_last = step
     t0 = time.time()
     ps = [p for p in _trainable if p.is_floating_point()]
@@ -8805,7 +8817,8 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
     lim = 2 * (1 + mom)
     _emit(f'SHARP step {step:10} iters {len(hist)} | lam {lam:9.4f} | 2/lr {lim / lr0:9.4f} | eta*lam '
           f'{lr0 * lam:7.4f} limit {lim:.2f} | conv {conv:.1e} | path ' +
-          ' '.join(f'{x:.3g}' for x in hist[::max(1, len(hist) // 5)]) + f' | wall {time.time() - t0:.0f}s')
+          ' '.join(f'{x:.3g}' for x in hist[::max(1, len(hist) // 5)]) + f' | wall {time.time() - t0:.0f}s'
+          + _sharp_steer(step, lr0, lam))
 
 
 def _wema_step():
@@ -8922,10 +8935,36 @@ def _plateau_init():
               f'@{_plateau["best_step"]}{cut} lr {_plateau_lr(_start_step):.3e}')
 
 
+_sharpctl = dict(_ckpt_sharpctl) if args.schedule == 'sharp' and _ckpt_sharpctl else \
+    dict(lr_a=args.lr_max, lr_b=args.lr_max, t0=0)
+if args.schedule == 'sharp':
+    assert args.sharp and args.optimizer == 'sgd', '--schedule sharp needs --sharp N and sgd'
+    print(f'--schedule sharp: {"resumed " if _ckpt_sharpctl else ""}{_sharpctl}', flush=True)
+
+
+def _sharp_lr(step):
+    """--schedule sharp: the controller's lr at a step (geometric from lr_a to lr_b over --sharp_ramp)."""
+    C = _sharpctl
+    x = min(max(0, step - C['t0']) / max(1, args.sharp_ramp), 1.0)
+    return C['lr_a'] * (C['lr_b'] / C['lr_a']) ** x
+
+
+def _sharp_steer(step, lr, lam):
+    """--schedule sharp: after a probe at lr, the lr to move to; the SHARP line's note."""
+    if args.schedule != 'sharp' or not (math.isfinite(lam) and lam > 0):
+        return ''
+    cur = _sharp_lr(step)
+    new = cur * (args.sharp_target / (lr * lam)) ** args.sharp_gain
+    _sharpctl.update(lr_a=cur, lr_b=new, t0=int(step))
+    return f' | lr {cur:.4g} -> {new:.4g} over {args.sharp_ramp}'
+
+
 def _lr_factor(step):
     """lr / lr_max at a global step."""
     if args.schedule == 'const':
         return 1.0
+    if args.schedule == 'sharp':
+        return _sharp_lr(step) / args.lr_max
     if args.schedule == 'plateau' and step >= args.lr_period:
         return _plateau_lr(step) / args.lr_max
     if args.schedule == 'decay':
@@ -9058,7 +9097,8 @@ def _save(i, n_examples):
                 'optimizer': optimizer.state_dict(), 'opt_names': _opt_names(),
                 'win_optimizer': _win_opt.state_dict() if _win_opt is not None else None,
                 'weight_ema': {T: dict(e) for T, e in _wema.items()},
-                'plateau': dict(_plateau) if args.schedule == 'plateau' else None}, args.save)
+                'plateau': dict(_plateau) if args.schedule == 'plateau' else None,
+                'sharpctl': dict(_sharpctl) if args.schedule == 'sharp' else None}, args.save)
 
 
 def _gen_lines(i):
