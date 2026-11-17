@@ -8956,7 +8956,7 @@ def _sharp_steer(step, lr, lam):
     cur = _sharp_lr(step)
     new = cur * (args.sharp_target / (lr * lam)) ** args.sharp_gain
     _sharpctl.update(lr_a=cur, lr_b=new, t0=int(step))
-    return f' | lr {cur:.4g} -> {new:.4g} over {args.sharp_ramp}'
+    return f' | lr {cur:.4g} -> {new:.4g} over {args.sharp_ramp} (target {args.sharp_target:g})'
 
 
 def _lr_factor(step):

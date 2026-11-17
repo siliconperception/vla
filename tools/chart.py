@@ -110,7 +110,7 @@ eg_pat = re.compile(r'^EVALG\s+step\s+(\d+)\s+corpus\s+(\S+).*?\snats\s+' + _NUM
 st_pat = re.compile(r'^STARTUP\s+step\s+(\d+)')
 dw_pat = re.compile(r'^DW\s+step\s+(\d+)\s+K\s+(\d+)\s+(.*)')
 sh_pat = re.compile(r'^SHARP\s+step\s+(\d+).*?\blam\s+' + _NUM + r'.*?2/lr\s+' + _NUM + r'.*?eta\*lam\s+' + _NUM
-                    + r'\s+limit\s+' + _NUM + r'(?:.*?\|\s*lr\s+' + _NUM + r'\s+->\s+' + _NUM + ')?')
+                    + r'\s+limit\s+' + _NUM + r'(?:.*?\|\s*lr\s+' + _NUM + r'\s+->\s+' + _NUM + r'(?:.*?\(target\s+' + _NUM + r')?)?')
 dwg_pat = re.compile(r'\|\s*(\w+)\s+u\s+' + _NUM + r'\s+r\s+' + _NUM + r'\s+e\s+' + _NUM)
 
 # arguments that change at a restart without changing the training
@@ -192,7 +192,9 @@ def parselog(fn):
                 a = argsets[-1] if argsets else {}
                 tg = float(a['sharp_target']) if a.get('schedule', '').strip("'") == 'sharp' and \
                     'sharp_target' in a else np.nan
-                sh[float(m.group(1))] = tuple(float(v) if v else np.nan for v in m.groups()[1:]) + (tg,)
+                if m.group(8):                  # the line's own target (vla.py from 2026-11-17)
+                    tg = float(m.group(8))
+                sh[float(m.group(1))] = tuple(float(v) if v else np.nan for v in m.groups()[1:7]) + (tg,)
                 continue
             m = eg_pat.match(l)
             if m:
