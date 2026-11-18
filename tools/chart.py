@@ -33,7 +33,7 @@
 #   other      any STEP column not named above (tau, beta, win*, loss_<corpus>, ...), so nothing is dropped
 #   dw         DW lines: per weight group, u the mean update per optimizer step relative to the weights
 #              (left, log) and r net move / path length (right; dotted, with the 1/sqrt(K) jitter floor)
-# --view default draws restarts, loss, optimizer, other and dw; --view all draws every panel.
+# --view default draws restarts, loss, optimizer, other, dw and sharp; --view all draws every panel.
 # A dotted vertical line marks every restart (STARTUP) on every panel.
 
 import argparse
@@ -206,7 +206,9 @@ def parselog(fn):
                 continue
             m = st_pat.match(l)
             if m:
-                starts.append(float(m.group(1)))
+                # the ARGS this run started with: the latest before its STARTUP (a launch that died
+                # before its first step leaves an ARGS with no STARTUP)
+                starts.append((float(m.group(1)), argsets[-1] if argsets else None))
     keys = []
     for r in rows:
         for k in r:
@@ -214,10 +216,10 @@ def parselog(fn):
                 keys.append(k)
     cols = {k: np.array([r.get(k, np.nan) for r in rows], dtype=float)[args.head:] for k in keys}
     restarts = []                               # (step, ['arg old→new', ...])
-    for j, s in enumerate(starts):
+    for j, (s, b) in enumerate(starts):
         changed = []
-        if 0 < j < len(argsets):
-            a, b = argsets[j - 1], argsets[j]
+        a = starts[j - 1][1] if j else None
+        if a is not None and b is not None:
             changed = [f'{k} {b[k].strip(chr(39))}' for k in b
                        if k not in _ARG_NOISE and a.get(k) != b[k]]
         restarts.append((s, changed))
