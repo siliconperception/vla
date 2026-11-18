@@ -470,14 +470,17 @@ if 'optimizer' in axes:
     ax = axes['optimizer']
     hs = []
     if 'grad' in cols:
-        hs += ax.plot(step, cols['grad'], '.', color='y', markersize=1, alpha=0.6, label='grad')
+        # as the train loss, but fainter: grad is smooth, so its dots stack into a solid band
+        ax.plot(step, cols['grad'], '.', color='y', markersize=0.5, alpha=0.12)
+        rx, ry = roll(step, cols['grad'], args.smooth)
+        hs += ax.plot(rx, ry, '-', color='y', linewidth=1.0, alpha=0.8, label='grad')
         top = ylim_top(cols['grad'], 'grad')
         if top:
             ax.set_ylim(0, top)
     style(ax, 'grad norm', 'y')
     if 'lr' in cols:
         t = twin(ax, CONTROL)
-        hs += t.plot(step, cols['lr'], '-', color=CONTROL, linewidth=2.6, label='lr')
+        hs += t.plot(step, cols['lr'], '-', color=CONTROL, linewidth=2.08, label='lr')
         t.set_ylim(0, np.nanmax(cols['lr']) * 1.1 or 1)
         t.set_ylabel('lr', fontsize=9)
         t.yaxis.set_major_formatter(ticker.FormatStrFormatter('%g'))
@@ -647,7 +650,7 @@ if 'sharp' in axes:
     s, lam, inv, el, lim, _, lr_to, tg = sh.T
     hs = ax.plot(s, el, '.-', color='w', markersize=4, linewidth=1.0, alpha=0.8, label='eta*lam')
     if np.isfinite(tg).any():
-        hs += ax.step(s, tg, '-', where='post', color=CONTROL, linewidth=2.6, label='target')
+        hs += ax.step(s, tg, '-', where='post', color=CONTROL, linewidth=2.08, label='target')
     hs += ax.step(s, lim, ':', where='post', color='#9e9e9e', linewidth=1.1, label='SGD limit 2(1+mom)')
     t = twin(ax, '#ff8a65')
     hs += t.plot(s, lam, '.:', color='#ff8a65', markersize=3, linewidth=0.9, alpha=0.7, label='lam (right)')
