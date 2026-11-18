@@ -601,11 +601,14 @@ if 'other' in axes:
     t = None
     for i, k in enumerate(_other):
         c = EV_COLORS[i % 5]
+        a_, lab = ax, k
         if big and mags[k] < big / 20:          # an order of magnitude apart: right axis
             t = t or twin(ax, '#bdbdbd')
-            hs += t.plot(step, cols[k], '-', color=c, linewidth=1.0, alpha=0.8, label=k + ' (right)')
-        else:
-            hs += ax.plot(step, cols[k], '-', color=c, linewidth=1.0, alpha=0.8, label=k)
+            a_, lab = t, k + ' (right)'
+        # drawn as the train loss is: the samples as fine dots, a rolling mean as a thin line
+        a_.plot(step, cols[k], '.', color=c, markersize=1, alpha=0.3)
+        rx, ry = roll(step, cols[k], args.smooth)
+        hs += a_.plot(rx, ry, '-', color=c, linewidth=1.0, alpha=0.8, label=lab)
     style(ax, 'other STEP columns')
     legend(ax, hs)
 
@@ -623,7 +626,7 @@ if 'dw' in axes:
         c = DW_COLORS.get(n, EV_COLORS[i % 5])
         u = np.array([g.get(n, (np.nan,) * 3)[0] for _, g in dw.values()])
         r = np.array([g.get(n, (np.nan,) * 3)[1] for _, g in dw.values()])
-        hs += ax.plot(s, u, 'o-', color=c, markersize=2.5, linewidth=1.3 if n == 'all' else 1.0, label=n)
+        hs += ax.plot(s, u, '-', color=c, linewidth=1.0, alpha=0.8, label=n)
         t.plot(s, r, ':', color=c, linewidth=0.9, alpha=0.7)
     K = np.array([k for k, _ in dw.values()], dtype=float)
     hs += t.plot(s, 1 / np.sqrt(K), '--', color='#bdbdbd', linewidth=0.7, alpha=0.6, label='r jitter floor')
@@ -642,12 +645,12 @@ if 'dw' in axes:
 if 'sharp' in axes:
     ax = axes['sharp']
     s, lam, inv, el, lim, _, lr_to, tg = sh.T
-    hs = ax.plot(s, el, 'D-', color='w', markersize=4, linewidth=1.4, label='eta*lam')
+    hs = ax.plot(s, el, '.-', color='w', markersize=4, linewidth=1.0, alpha=0.8, label='eta*lam')
     if np.isfinite(tg).any():
         hs += ax.step(s, tg, '-', where='post', color=CONTROL, linewidth=2.6, label='target')
     hs += ax.step(s, lim, ':', where='post', color='#9e9e9e', linewidth=1.1, label='SGD limit 2(1+mom)')
     t = twin(ax, '#ff8a65')
-    hs += t.plot(s, lam, 'o:', color='#ff8a65', markersize=3, linewidth=0.9, alpha=0.7, label='lam (right)')
+    hs += t.plot(s, lam, '.:', color='#ff8a65', markersize=3, linewidth=0.9, alpha=0.7, label='lam (right)')
     ax.set_ylim(0, max(np.nanmax(el), np.nanmax(lim), np.nanmax(np.r_[tg, 0])) * 1.35)  # legend headroom
     t.set_ylim(0, np.nanmax(lam) * 1.35)
     t.set_ylabel('lam  top eigenvalue', fontsize=9)
