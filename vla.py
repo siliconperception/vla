@@ -699,14 +699,19 @@ parser.add_argument('--nesterov', default=False, action=argparse.BooleanOptional
 parser.add_argument('--optimizer', default='sgd', choices=['sgd', 'adamw'],
                     help='sgd (--momentum, --nesterov) or adamw (--betas); --weight_decay applies to both')
 parser.add_argument('--betas', default='0.9,0.999', help='adamw: beta1,beta2')
-parser.add_argument('--mom_schedule', default='const', choices=['const', 'cos', 'cycle'],
+parser.add_argument('--mom_schedule', default='const', choices=['const', 'cos', 'cycle', 'steps'],
                     help='sgd momentum schedule (the lr is unaffected): const = --momentum; cos = a half '
                          'cosine from --mom_from to --mom_to over --mom_period steps, then held; cycle = '
-                         'from -> to -> from every --mom_period steps. Not const: dampening = momentum, so '
-                         'the buffer is an average and the effective step stays at the lr (no --nesterov)')
+                         'from -> to -> from every --mom_period steps. cos and cycle: dampening = momentum, so '
+                         'the buffer is an average and the effective step stays at the lr (no --nesterov). '
+                         'steps: a staircase of --mom_steps levels from --mom_from to --mom_to, one every '
+                         '--mom_period steps, then held; no dampening (the step grows as 1 / (1 - m)), '
+                         '--nesterov allowed')
 parser.add_argument('--mom_from', default=0.0, type=float, help='--mom_schedule: starting momentum')
 parser.add_argument('--mom_to', default=0.9, type=float, help='--mom_schedule: momentum it moves to')
 parser.add_argument('--mom_period', default=20000, type=int, help='--mom_schedule: steps (see there)')
+parser.add_argument('--mom_steps', default=9, type=int,
+                    help='--mom_schedule steps: the number of levels, --mom_from and --mom_to included')
 parser.add_argument('--mom_start', default=None, type=int,
                     help='--mom_schedule: global step where it starts (default: this run\'s first step)')
 parser.add_argument('--weight_decay', default=0.0, type=float, help='SGD weight decay')
@@ -8602,11 +8607,14 @@ if args.optimizer == 'adamw':
                                   betas=tuple(float(b) for b in args.betas.split(',')))
     _opt_keys = {'step', 'exp_avg', 'exp_avg_sq'}
 else:
+    if args.mom_schedule == 'steps':    # set per step by _set_momentum; nonzero here for --nesterov's check
+        args.momentum = max(args.mom_from, args.mom_to)
     optimizer = torch.optim.SGD(_groups, lr=args.lr_max, momentum=args.momentum,
                                 nesterov=args.nesterov, weight_decay=args.weight_decay)
     _opt_keys = {'momentum_buffer'}
 if args.mom_schedule != 'const':
-    assert args.optimizer == 'sgd' and not args.nesterov, '--mom_schedule needs sgd without --nesterov'
+    assert args.optimizer == 'sgd', '--mom_schedule needs sgd'
+    assert args.mom_schedule == 'steps' or not args.nesterov, '--mom_schedule cos and cycle need no --nesterov'
 _pname = {id(p): n for n, p in model.named_parameters()}
 _opt_names = lambda: [_pname[id(p)] for g in optimizer.param_groups for p in g['params']]
 
@@ -9010,10 +9018,17 @@ if _start_step:              # resume: fast-forward the schedule to the checkpoi
 
 
 def _set_momentum(step):
-    """--mom_schedule: set the momentum (and dampening, the same) for a global step."""
+    """--mom_schedule: set the momentum (and for cos and cycle the dampening, the same) for a global step."""
     if args.mom_schedule == 'const':
         return
     s = max(0, step - (_start_step if args.mom_start is None else args.mom_start))
+    if args.mom_schedule == 'steps':
+        n = max(2, args.mom_steps)
+        k = min(s // max(1, args.mom_period), n - 1)
+        m = args.mom_from + (args.mom_to - args.mom_from) * k / (n - 1)
+        for g in optimizer.param_groups:
+            g['momentum'], g['dampening'] = m, 0.0
+        return
     if args.mom_schedule == 'cos':
         f = (1.0 - math.cos(math.pi * min(s / max(1, args.mom_period), 1.0))) / 2.0
     else:
@@ -9025,8 +9040,10 @@ def _set_momentum(step):
 
 _set_momentum(_start_step)
 if args.mom_schedule != 'const':
-    print(f'--mom_schedule {args.mom_schedule}: momentum {args.mom_from} -> {args.mom_to} over '
-          f'{args.mom_period} steps, now {optimizer.param_groups[0]["momentum"]:.4f}', flush=True)
+    _ms = (f'{args.mom_steps} levels, one every {args.mom_period} steps' if args.mom_schedule == 'steps'
+           else f'over {args.mom_period} steps')
+    print(f'--mom_schedule {args.mom_schedule}: momentum {args.mom_from} -> {args.mom_to}, {_ms}, now '
+          f'{optimizer.param_groups[0]["momentum"]:.4f}', flush=True)
 
 # ── training loop ─────────────────────────────────────────────────────────────
 
@@ -10032,6 +10049,8 @@ try:
             line = 'STEP {:10} wall {} loss {:12.9f} grad {:12.6f} lr {:10.9f}'.format(
                 i, datetime.datetime.now(), torch.stack(larr[-args.monitor:]).mean().item(),
                 np.mean(garr[-args.monitor:]), _g0['lr'])
+            if args.optimizer == 'sgd':
+                line += ' mom {:5.3f}'.format(_g0.get('momentum', 0.0))
             if model.cd is not None and model.cd[0].stats is not None:
                 # the memories: tau, the geometric mean over blocks of the slowest head's (geometric) mean
                 # effective window in ticks; beta, the mean write strength
