@@ -639,8 +639,9 @@ parser.add_argument('--schedule',   default='coswarm', choices=['const', 'coswar
                          'lr x (--sharp_target / (lr x lam))^--sharp_gain, geometrically over --sharp_ramp steps, '
                          'so eta x lam is held near the target (an lr that follows the sharpness)')
 parser.add_argument('--sharp_target', default=3.0, type=float,
-                    help='--schedule sharp: the eta x lam to hold (plain SGD is stable below 2 (1 + momentum) on the '
-                         'full-batch Hessian; the one-window lam of --sharp reads higher)')
+                    help='--schedule sharp: the eta x lam to hold, given for plain SGD (stable below 2 on the '
+                         'full-batch Hessian; the one-window lam of --sharp reads higher); with momentum it is '
+                         'scaled by the limit / 2 (heavy ball 2 (1 + m), --nesterov 2 (1 + m) / (1 + 2m))')
 parser.add_argument('--sharp_gain', default=0.5, type=float,
                     help='--schedule sharp: the share (in log lr) of the way to the target each probe moves')
 parser.add_argument('--sharp_ramp', default=20000, type=int,
@@ -814,7 +815,7 @@ parser.add_argument('--sharp', default=0, type=int, metavar='N',
                          'products (two gradients each; exact first-order backward, so every custom op works), '
                          'in the coordinates the optimizer steps in (each group scaled by its lr). lam is it '
                          'in units of the base lr, eta*lam = lr x lam, stable for SGD while eta*lam < '
-                         '2 (1 + momentum). The weights, buffers and RNG are restored after; costs 2 x '
+                         'the limit (2 (1 + m) heavy ball, 2 (1 + m) / (1 + 2m) --nesterov). The weights, buffers and RNG are restored after; costs 2 x '
                          '--sharp_iters forward+backward windows')
 parser.add_argument('--sharp_iters', default=20, type=int, help='--sharp: Lanczos iterations')
 parser.add_argument('--sharp_eps', default=1e-3, type=float,
@@ -8743,6 +8744,19 @@ def _dw_tick(step):
 _sharp_last = None
 
 
+def _sgd_limit():
+    """The eta x lam above which SGD diverges on a quadratic: 2 (1 + m) for heavy ball, 2 (1 + m) / (1 + 2m)
+    with --nesterov, 2 (1 + m) / (1 - m) with dampening m (--mom_schedule other than const); 2 for AdamW
+    (not meaningful there)."""
+    if args.optimizer != 'sgd':
+        return 2.0
+    g = optimizer.param_groups[0]
+    m, d = g.get('momentum', 0.0), g.get('dampening', 0.0)
+    if g.get('nesterov'):
+        return 2 * (1 + m) / (1 + 2 * m)
+    return 2 * (1 + m) / max(1 - m, 1e-12) if d else 2 * (1 + m)
+
+
 def _sharp_probe(step, Xb, Yb, Rb, start):
     """--sharp: the top Hessian eigenvalue of this window's training loss (see --sharp), a SHARP line."""
     global _sharp_last
@@ -8753,7 +8767,6 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
     ps = [p for p in _trainable if p.is_floating_point()]
     grp = {id(p): g for g in optimizer.param_groups for p in g['params']}
     lr0 = optimizer.param_groups[0]['lr']
-    mom = optimizer.param_groups[0].get('momentum', 0.0) if args.optimizer == 'sgd' else 0.0
     sc = [math.sqrt(grp[id(p)]['lr'] / lr0) if args.optimizer == 'sgd' else 1.0 for p in ps]
     wd = [grp[id(p)].get('weight_decay', 0.0) if args.optimizer == 'sgd' else 0.0 for p in ps]
     pin = torch.cuda.is_available()
@@ -8814,7 +8827,7 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
             setattr(b, k, x)
         model.train(was)
     conv = abs(hist[-1] - hist[-2]) / max(abs(hist[-1]), 1e-30) if len(hist) > 1 else float('nan')
-    lim = 2 * (1 + mom)
+    lim = _sgd_limit()
     _emit(f'SHARP step {step:10} iters {len(hist)} | lam {lam:9.4f} | 2/lr {lim / lr0:9.4f} | eta*lam '
           f'{lr0 * lam:7.4f} limit {lim:.2f} | conv {conv:.1e} | path ' +
           ' '.join(f'{x:.3g}' for x in hist[::max(1, len(hist) // 5)]) + f' | wall {time.time() - t0:.0f}s'
@@ -8954,9 +8967,11 @@ def _sharp_steer(step, lr, lam):
     if args.schedule != 'sharp' or not (math.isfinite(lam) and lam > 0):
         return ''
     cur = _sharp_lr(step)
-    new = cur * (args.sharp_target / (lr * lam)) ** args.sharp_gain
+    tgt = args.sharp_target * _sgd_limit() / 2          # --sharp_target is given for plain SGD (limit 2)
+    new = cur * (tgt / (lr * lam)) ** args.sharp_gain
     _sharpctl.update(lr_a=cur, lr_b=new, t0=int(step))
-    return f' | lr {cur:.4g} -> {new:.4g} over {args.sharp_ramp} (target {args.sharp_target:g})'
+    sc = '' if abs(tgt - args.sharp_target) < 1e-9 else f' = {args.sharp_target:g} x lim/2'
+    return f' | lr {cur:.4g} -> {new:.4g} over {args.sharp_ramp} (target {tgt:.4g}{sc})'
 
 
 def _lr_factor(step):

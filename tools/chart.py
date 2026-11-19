@@ -651,7 +651,7 @@ if 'sharp' in axes:
     hs = ax.plot(s, el, '.-', color='w', markersize=4, linewidth=1.0, alpha=0.8, label='eta*lam')
     if np.isfinite(tg).any():
         hs += ax.step(s, tg, '-', where='post', color=CONTROL, linewidth=2.08, label='target')
-    hs += ax.step(s, lim, ':', where='post', color='#9e9e9e', linewidth=1.1, label='SGD limit 2(1+mom)')
+    hs += ax.step(s, lim, ':', where='post', color='#9e9e9e', linewidth=1.1, label='SGD limit')
     t = twin(ax, '#ff8a65')
     hs += t.plot(s, lam, '.:', color='#ff8a65', markersize=3, linewidth=0.9, alpha=0.7, label='lam (right)')
     ax.set_ylim(0, max(np.nanmax(el), np.nanmax(lim), np.nanmax(np.r_[tg, 0])) * 1.35)  # legend headroom
