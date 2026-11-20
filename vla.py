@@ -699,14 +699,19 @@ parser.add_argument('--nesterov', default=False, action=argparse.BooleanOptional
 parser.add_argument('--optimizer', default='sgd', choices=['sgd', 'adamw'],
                     help='sgd (--momentum, --nesterov) or adamw (--betas); --weight_decay applies to both')
 parser.add_argument('--betas', default='0.9,0.999', help='adamw: beta1,beta2')
-parser.add_argument('--mom_schedule', default='const', choices=['const', 'cos', 'cycle', 'steps'],
+parser.add_argument('--mom_schedule', default='const', choices=['const', 'cos', 'cycle', 'steps', 'linear'],
                     help='sgd momentum schedule (the lr is unaffected): const = --momentum; cos = a half '
                          'cosine from --mom_from to --mom_to over --mom_period steps, then held; cycle = '
                          'from -> to -> from every --mom_period steps. cos and cycle: dampening = momentum, so '
                          'the buffer is an average and the effective step stays at the lr (no --nesterov). '
                          'steps: a staircase of --mom_steps levels from --mom_from to --mom_to, one every '
                          '--mom_period steps, then held; no dampening (the step grows as 1 / (1 - m)), '
-                         '--nesterov allowed')
+                         '--nesterov allowed. linear: a straight ramp from --mom_from to --mom_to over '
+                         '--mom_period steps, then held; no dampening, --nesterov allowed')
+parser.add_argument('--mem_momentum', default=None, type=float,
+                    help='sgd: the momentum of the gated linear memories (cd.N.qkv, qc, gates, lam, out) in a '
+                         'group of their own, held at this value; the rest (the context CNN cd.N.mix, the '
+                         'decoder, the embeddings) follows --momentum / --mom_schedule. Default: no split')
 parser.add_argument('--mom_from', default=0.0, type=float, help='--mom_schedule: starting momentum')
 parser.add_argument('--mom_to', default=0.9, type=float, help='--mom_schedule: momentum it moves to')
 parser.add_argument('--mom_period', default=20000, type=int, help='--mom_schedule: steps (see there)')
@@ -8594,6 +8599,16 @@ _groups = ([{'params': [p for p in _trainable if id(p) not in _sep_ids]}] +
            [{'params': [p for p in _trainable if id(p) in ids], 'lr': args.lr_max * m} for ids, m in _mults] +
            ([{'params': [p for p in _trainable if id(p) in _nowd_ids], 'weight_decay': 0.0}] if _nowd_ids else [])
            if _sep_ids else _trainable)
+_MEM_RE = r'cd\.\d+\.(qkv|qc|gates|lam|out)(\.|$)'
+if args.mem_momentum is not None:   # split every group into its memory and non-memory parameters
+    assert args.optimizer == 'sgd', '--mem_momentum needs sgd'
+    _mem_ids = {id(p) for n, p in model.named_parameters() if re.match(_MEM_RE, n)}
+    _g = _groups if _groups and isinstance(_groups[0], dict) else [{'params': list(_groups)}]
+    _groups = ([dict(g, params=[p for p in g['params'] if id(p) not in _mem_ids]) for g in _g] +
+               [dict(g, params=[p for p in g['params'] if id(p) in _mem_ids], mem=True) for g in _g])
+    _groups = [g for g in _groups if g['params']]
+    print(f'--mem_momentum {args.mem_momentum}: {sum(p.numel() for p in _trainable if id(p) in _mem_ids):,} '
+          f'memory parameters (qkv, qc, gates, lam, out) in their own group', flush=True)
 if _nowd_ids:
     print(f'{"--no-wd_mem " if not args.wd_mem else ""}{"--no-wd_gates " if not args.wd_gates else ""}'
           f'no weight decay on {sum(p.numel() for p in _trainable if id(p) in _nowd_ids):,} parameters ('
@@ -8607,14 +8622,18 @@ if args.optimizer == 'adamw':
                                   betas=tuple(float(b) for b in args.betas.split(',')))
     _opt_keys = {'step', 'exp_avg', 'exp_avg_sq'}
 else:
-    if args.mom_schedule == 'steps':    # set per step by _set_momentum; nonzero here for --nesterov's check
+    if args.mom_schedule in ('steps', 'linear'):   # set per step by _set_momentum; nonzero for --nesterov's check
         args.momentum = max(args.mom_from, args.mom_to)
     optimizer = torch.optim.SGD(_groups, lr=args.lr_max, momentum=args.momentum,
                                 nesterov=args.nesterov, weight_decay=args.weight_decay)
     _opt_keys = {'momentum_buffer'}
+    if args.mem_momentum is not None:
+        for g in optimizer.param_groups:
+            if g.get('mem'):
+                g['momentum'] = args.mem_momentum
 if args.mom_schedule != 'const':
     assert args.optimizer == 'sgd', '--mom_schedule needs sgd'
-    assert args.mom_schedule == 'steps' or not args.nesterov, '--mom_schedule cos and cycle need no --nesterov'
+    assert args.mom_schedule in ('steps', 'linear') or not args.nesterov, '--mom_schedule cos and cycle need no --nesterov'
 _pname = {id(p): n for n, p in model.named_parameters()}
 _opt_names = lambda: [_pname[id(p)] for g in optimizer.param_groups for p in g['params']]
 
@@ -8758,11 +8777,12 @@ def _sgd_limit():
     (not meaningful there)."""
     if args.optimizer != 'sgd':
         return 2.0
-    g = optimizer.param_groups[0]
-    m, d = g.get('momentum', 0.0), g.get('dampening', 0.0)
-    if g.get('nesterov'):
-        return 2 * (1 + m) / (1 + 2 * m)
-    return 2 * (1 + m) / max(1 - m, 1e-12) if d else 2 * (1 + m)
+    def lim(g):
+        m, d = g.get('momentum', 0.0), g.get('dampening', 0.0)
+        if g.get('nesterov'):
+            return 2 * (1 + m) / (1 + 2 * m)
+        return 2 * (1 + m) / max(1 - m, 1e-12) if d else 2 * (1 + m)
+    return min(lim(g) for g in optimizer.param_groups)    # --mem_momentum: the binding (most momentum) group
 
 
 def _sharp_probe(step, Xb, Yb, Rb, start):
@@ -9022,12 +9042,15 @@ def _set_momentum(step):
     if args.mom_schedule == 'const':
         return
     s = max(0, step - (_start_step if args.mom_start is None else args.mom_start))
-    if args.mom_schedule == 'steps':
-        n = max(2, args.mom_steps)
-        k = min(s // max(1, args.mom_period), n - 1)
-        m = args.mom_from + (args.mom_to - args.mom_from) * k / (n - 1)
+    if args.mom_schedule in ('steps', 'linear'):
+        if args.mom_schedule == 'steps':
+            n = max(2, args.mom_steps)
+            f = min(s // max(1, args.mom_period), n - 1) / (n - 1)
+        else:
+            f = min(s / max(1, args.mom_period), 1.0)
+        m = args.mom_from + (args.mom_to - args.mom_from) * f
         for g in optimizer.param_groups:
-            g['momentum'], g['dampening'] = m, 0.0
+            g['momentum'], g['dampening'] = (args.mem_momentum if g.get('mem') else m), 0.0
         return
     if args.mom_schedule == 'cos':
         f = (1.0 - math.cos(math.pi * min(s / max(1, args.mom_period), 1.0))) / 2.0
@@ -9035,7 +9058,7 @@ def _set_momentum(step):
         f = (1.0 - math.cos(2.0 * math.pi * s / max(1, args.mom_period))) / 2.0
     m = args.mom_from + (args.mom_to - args.mom_from) * f
     for g in optimizer.param_groups:
-        g['momentum'] = g['dampening'] = m
+        g['momentum'] = g['dampening'] = (args.mem_momentum if g.get('mem') else m)
 
 
 _set_momentum(_start_step)
