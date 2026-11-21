@@ -8614,8 +8614,10 @@ _groups = ([{'params': [p for p in _trainable if id(p) not in _sep_ids]}] +
            ([{'params': [p for p in _trainable if id(p) in _nowd_ids], 'weight_decay': 0.0}] if _nowd_ids else [])
            if _sep_ids else _trainable)
 _MEM_RE = r'cd\.\d+\.(qkv|qc|gates|lam|out)(\.|$)'
+if args.mem_momentum is not None and args.optimizer != 'sgd':
+    print(f'--mem_momentum ignored: it is for sgd, not {args.optimizer}', flush=True)
+    args.mem_momentum = None
 if args.mem_momentum is not None:   # split every group into its memory and non-memory parameters
-    assert args.optimizer == 'sgd', '--mem_momentum needs sgd'
     _mem_ids = {id(p) for n, p in model.named_parameters() if re.match(_MEM_RE, n)}
     _g = _groups if _groups and isinstance(_groups[0], dict) else [{'params': list(_groups)}]
     _groups = ([dict(g, params=[p for p in g['params'] if id(p) not in _mem_ids]) for g in _g] +
@@ -8850,7 +8852,7 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
         g = torch.autograd.grad(torch.cat(tl).mean(), ps, allow_unused=True)
         return [torch.zeros_like(w) if x is None else x.detach().float() for w, x in zip(w0, g)]
 
-    lam, hist, nfb, warm = float('nan'), [], 0, False
+    lam, hist, nfb, warm, top = float('nan'), [], 0, False, ''
     try:
         with torch.random.fork_rng(devices=[Xb.device] if Xb.device.type == 'cuda' else []):
             torch.manual_seed(step)
@@ -8905,6 +8907,9 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
                 y = torch.linalg.eigh(T)[1][:, -1]
                 _sharp_vec = [sum(float(y[i]) * Q[i][j].float() for i in range(len(Q))) for j in range(len(w0))]
                 del Q
+                e = [float(x.pow(2).sum()) for x in _sharp_vec]
+                j = max(range(len(e)), key=e.__getitem__)
+                top = f' | top {_pname[id(ps[j])]} {e[j] / max(sum(e), 1e-30):.2f}'
     finally:
         with torch.no_grad():
             for p, w in zip(ps, w0):
@@ -8920,7 +8925,7 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
     _emit(f'SHARP step {step:10} iters {len(hist)} fb {nfb}{" pre" if pre else ""}{" warm" if warm else ""} | lam {lam:9.4f} | 2/lr {lim / lr0:9.4f} | eta*lam '
           f'{lr0 * lam:7.4f} limit {lim:.2f} | conv {conv:.1e} | path ' +
           ' '.join(f'{x:.3g}' for x in hist[::max(1, len(hist) // 5)]) + f' | wall {time.time() - t0:.0f}s'
-          + _sharp_steer(step, lr0, lam))
+          + top + _sharp_steer(step, lr0, lam))
 
 
 def _wema_step():
