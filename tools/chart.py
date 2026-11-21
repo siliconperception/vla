@@ -644,23 +644,44 @@ if 'dw' in axes:
     ax.set_title('DW: weight movement per group (u solid, left log; r dotted, right)', fontsize=8,
                  loc='left', pad=2)
 
+def _logticks(a):
+    """Plain-number ticks at 1, 2, 5 x 10^k on a log axis (no 10^k labels, no unlabelled decades)."""
+    a.yaxis.set_major_locator(ticker.LogLocator(base=10, subs=(1.0, 2.0, 5.0)))
+    a.yaxis.set_minor_locator(ticker.LogLocator(base=10, subs=(3.0, 4.0, 6.0, 7.0, 8.0, 9.0)))
+    a.yaxis.set_major_formatter(ticker.FuncFormatter(lambda y, _: f'{y:g}'))
+    a.yaxis.set_minor_formatter(ticker.NullFormatter())
+
+
 # SHARP: top Hessian eigenvalue against the SGD limit ---------------------------------------------
 if 'sharp' in axes:
     ax = axes['sharp']
     s, lam, inv, el, lim, _, lr_to, tg = sh.T
-    hs = ax.plot(s, el, '.-', color='w', markersize=4, linewidth=1.0, alpha=0.8, label='eta*lam')
+    hs = ax.plot(s, el, '.-', color='w', markersize=4, linewidth=0.8, alpha=0.45, label='eta*lam')
+    if len(el) >= 5:                    # the steady state: a running median of 5 probes (one-window lam is noisy)
+        pe = np.pad(el, 2, mode='edge')
+        md = np.array([np.nanmedian(pe[i:i + 5]) for i in range(len(el))])
+        hs += ax.plot(s, md, '-', color='#4fc3f7', linewidth=1.6, alpha=0.95, label='median of 5')
     if np.isfinite(tg).any():
         hs += ax.step(s, tg, '-', where='post', color=CONTROL, linewidth=2.08, label='target')
-    hs += ax.step(s, lim, ':', where='post', color='#9e9e9e', linewidth=1.1, label='SGD limit')
+    hs += ax.step(s, lim, ':', where='post', color='#9e9e9e', linewidth=1.1, label='limit')
     t = twin(ax, '#ff8a65')
     hs += t.plot(s, lam, '.:', color='#ff8a65', markersize=3, linewidth=0.9, alpha=0.7, label='lam (right)')
-    ax.set_ylim(0, max(np.nanmax(el), np.nanmax(lim), np.nanmax(np.r_[tg, 0])) * 1.35)  # legend headroom
-    t.set_ylim(0, np.nanmax(lam) * 1.35)
+    # log scales: the steady state sits near the target, while warmup and restarts span decades
+    pos = lambda x: x[np.isfinite(x) & (x > 0)]
+    v = np.r_[pos(el), pos(lim), pos(tg)]
+    if v.size:
+        ax.set_yscale('log')
+        ax.set_ylim(v.min() / 1.3, v.max() * 2.2)      # headroom for the legend
+        _logticks(ax)
+    if pos(lam).size:
+        t.set_yscale('log')
+        t.set_ylim(pos(lam).min() / 1.3, pos(lam).max() * 2.2)
+        _logticks(t)
     t.set_ylabel('lam  top eigenvalue', fontsize=9)
     style(ax, 'eta*lam', 'w')
     ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=len(hs))
-    ax.set_title('SHARP: eta*lam against the target and the SGD limit (left); one-window Hessian top eigenvalue '
-                 'lam (dotted, right)', fontsize=8, loc='left', pad=2)
+    ax.set_title('SHARP: eta*lam (log) with its running median, against the target and the limit (left); '
+                 'one-window Hessian top eigenvalue lam (dotted, log, right)', fontsize=8, loc='left', pad=2)
 
 # restarts -----------------------------------------------------------------------------------
 for s, _ in restarts:
