@@ -821,13 +821,27 @@ parser.add_argument('--sharp', default=0, type=int, metavar='N',
                     help='SHARP line every N steps (--convdelta; at the first --bptt window, then the first after '
                          'each multiple of N): the '
                          'sharpness of Cohen et al. 2021 (arXiv 2103.00065), the top eigenvalue of the training '
-                         'loss Hessian on that window, by Lanczos on central-difference Hessian-vector '
-                         'products (two gradients each; exact first-order backward, so every custom op works), '
-                         'in the coordinates the optimizer steps in (each group scaled by its lr). lam is it '
+                         'loss Hessian on that window, by Lanczos on finite-difference Hessian-vector '
+                         'products (--sharp_fd; exact first-order backward, so every custom op works), '
+                         'in the coordinates the optimizer steps in (each group scaled by its lr; adamw: also by '
+                         "Adam's preconditioner (sqrt(v_hat) + eps)^-1/2, the line says pre, Cohen et al. 2022). lam is it "
                          'in units of the base lr, eta*lam = lr x lam, stable for SGD while eta*lam < '
-                         'the limit (2 (1 + m) heavy ball, 2 (1 + m) / (1 + 2m) --nesterov). The weights, buffers and RNG are restored after; costs 2 x '
-                         '--sharp_iters forward+backward windows')
-parser.add_argument('--sharp_iters', default=20, type=int, help='--sharp: Lanczos iterations')
+                         'the limit (2 (1 + m) heavy ball, 2 (1 + m) / (1 + 2m) --nesterov, 2 (1 + b1) / (1 - b1) adamw). The '
+                         'weights, buffers and RNG are restored after; costs up to --sharp_iters (+1) forward+backward '
+                         'windows (fb on the line), on the GPU')
+parser.add_argument('--sharp_iters', default=20, type=int, help='--sharp: the most Lanczos iterations')
+parser.add_argument('--sharp_min_iters', default=4, type=int, help='--sharp: the fewest Lanczos iterations')
+parser.add_argument('--sharp_tol', default=2e-3, type=float,
+                    help='--sharp: stop once the top Ritz value moves by less than this share in an iteration')
+parser.add_argument('--sharp_warm', default=True, action=argparse.BooleanOptionalAction,
+                    help='--sharp: start each probe from the last top eigenvector (plus a quarter of a random one) '
+                         'instead of a random vector, so it converges in a few iterations (the line says warm)')
+parser.add_argument('--sharp_fd', default='central', choices=['forward', 'central'],
+                    help='--sharp: Hessian-vector products by forward differences from one gradient at the '
+                         'weights (one forward+backward per iteration) or central (two, the error O(eps^2))')
+parser.add_argument('--sharp_warmup', default=0, type=int,
+                    help='--schedule sharp: the lr ramps linearly from 0 to --lr_max over this many steps, '
+                         'probes reporting without steering; the controller takes over from --lr_max after')
 parser.add_argument('--sharp_eps', default=1e-3, type=float,
                     help='--sharp: the finite-difference step, relative to the norm of the weights')
 parser.add_argument('--dw', default=0, type=int, metavar='N',
@@ -8769,12 +8783,16 @@ def _dw_tick(step):
 
 
 _sharp_last = None
+_sharp_vec = None                       # --sharp_warm: the last probe's top Ritz vector (CPU)
 
 
 def _sgd_limit():
     """The eta x lam above which SGD diverges on a quadratic: 2 (1 + m) for heavy ball, 2 (1 + m) / (1 + 2m)
     with --nesterov, 2 (1 + m) / (1 - m) with dampening m (--mom_schedule other than const); 2 for AdamW
     (not meaningful there)."""
+    if args.optimizer == 'adamw':      # Cohen et al. 2022: Adam's preconditioned sharpness settles at this / lr
+        b1 = optimizer.param_groups[0]['betas'][0]
+        return 2 * (1 + b1) / (1 - b1)
     if args.optimizer != 'sgd':
         return 2.0
     def lim(g):
@@ -8787,7 +8805,7 @@ def _sgd_limit():
 
 def _sharp_probe(step, Xb, Yb, Rb, start):
     """--sharp: the top Hessian eigenvalue of this window's training loss (see --sharp), a SHARP line."""
-    global _sharp_last
+    global _sharp_last, _sharp_vec
     if not args.sharp or (_sharp_last is not None and step // args.sharp == _sharp_last // args.sharp):
         return                          # the first window, then the first after each multiple of N
     _sharp_last = step
@@ -8795,19 +8813,32 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
     ps = [p for p in _trainable if p.is_floating_point()]
     grp = {id(p): g for g in optimizer.param_groups for p in g['params']}
     lr0 = optimizer.param_groups[0]['lr']
-    sc = [math.sqrt(grp[id(p)]['lr'] / lr0) if args.optimizer == 'sgd' else 1.0 for p in ps]
+    pre = False
+
+    def scale(p):                       # the optimizer's coordinates: x = S^-1 w, so the Hessian there is S H S
+        g = grp[id(p)]
+        k = math.sqrt(g['lr'] / lr0)
+        st = optimizer.state.get(p, {})
+        if args.optimizer == 'sgd' or 'exp_avg_sq' not in st:
+            return torch.full((), k, device=p.device)
+        nonlocal pre                    # adamw: S = (sqrt(v_hat) + eps)^-1/2, Adam's own preconditioner
+        pre = True
+        t = float(st['step'])
+        return (st['exp_avg_sq'].float() / (1 - g['betas'][1] ** t)).sqrt_().add_(g['eps']).rsqrt_().mul_(k)
+    with torch.no_grad():
+        sc = [scale(p) for p in ps]
+        w0 = [p.detach().float().clone() for p in ps]
     wd = [grp[id(p)].get('weight_decay', 0.0) if args.optimizer == 'sgd' else 0.0 for p in ps]
-    pin = torch.cuda.is_available()
-    w0 = [p.detach().float().cpu().pin_memory() if pin else p.detach().float().cpu().clone() for p in ps]
     bufs = {n: b.detach().clone() for n, b in model.named_buffers()}
     keep = [(b, k, getattr(b, k)) for b in model.cd for k in ('stats', 'tau_pl_kl') if hasattr(b, k)]
     was = model.training
-    eps = args.sharp_eps * math.sqrt(sum(float(w.pow(2).sum()) for w in w0))
+    dot = lambda a, b: sum(float(torch.vdot(x.flatten(), y.flatten())) for x, y in zip(a, b))
+    eps = args.sharp_eps * math.sqrt(dot(w0, w0))
 
-    def grad_at(v, c):                  # gradient of the window's loss at w0 + c * scale * v
+    def grad_at(v, c):                  # gradient of the window's loss at w0 + c * S v
         with torch.no_grad():
             for p, w, x, k in zip(ps, w0, v, sc):
-                p.copy_((w + (c * k) * x).to(p.device, non_blocking=True))
+                p.copy_(w + c * k * x)
         model.train()
         if args.bn_frozen:
             for m in _bn_layers:
@@ -8817,23 +8848,40 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
         tl = [torch.utils.checkpoint.checkpoint(_cd_losses, o[:, a:a + _CD_SLICE], Yb[:, a:a + _CD_SLICE],
                                                 use_reentrant=False)[0] for a in range(0, args.bptt, _CD_SLICE)]
         g = torch.autograd.grad(torch.cat(tl).mean(), ps, allow_unused=True)
-        return [torch.zeros(p.shape) if x is None else x.detach().float().cpu() for p, x in zip(ps, g)]
+        return [torch.zeros_like(w) if x is None else x.detach().float() for w, x in zip(w0, g)]
 
-    lam, hist = float('nan'), []
-    dot = lambda a, b: sum(float((x * y).sum()) for x, y in zip(a, b))
+    lam, hist, nfb, warm = float('nan'), [], 0, False
     try:
         with torch.random.fork_rng(devices=[Xb.device] if Xb.device.type == 'cuda' else []):
             torch.manual_seed(step)
-            v = [torch.randn(w.shape) for w in w0]
+            gen = torch.Generator().manual_seed(step)
+            v = [torch.randn(w.shape, generator=gen).to(w.device) for w in w0]
             n = math.sqrt(dot(v, v))
-            v, vp, al, be = [x / n for x in v], None, [], []
+            v = [x / n for x in v]
+            warm = (args.sharp_warm and _sharp_vec is not None and
+                    [x.shape for x in _sharp_vec] == [x.shape for x in v])
+            if warm:                    # the last top eigenvector, a quarter of the random one mixed in
+                v = [x.to(y.device) + 0.25 * y for x, y in zip(_sharp_vec, v)]
+                n = math.sqrt(dot(v, v))
+                v = [x / n for x in v]
+            vp, al, be, Q = None, [], [], []
+            g0 = grad_at(v, 0.0) if args.sharp_fd == 'forward' else None
+            nfb += g0 is not None
             for it in range(args.sharp_iters):    # Lanczos (no reorthogonalization: the top Ritz value is sound)
-                gp, gm = grad_at(v, eps), grad_at(v, -eps)
-                w = [k * (a - b) / (2 * eps) + (k * k * d) * x for a, b, x, k, d in zip(gp, gm, v, sc, wd)]
+                with torch.no_grad():
+                    c = eps / max(math.sqrt(dot([k * x for k, x in zip(sc, v)], [k * x for k, x in zip(sc, v)])), 1e-30)
+                gp = grad_at(v, c)
+                gm = g0 if g0 is not None else grad_at(v, -c)
+                nfb += 1 + (g0 is None)
+                d = c if g0 is not None else 2 * c
+                with torch.no_grad():
+                    w = [k * (a - b) / d + (k * k * dd) * x for a, b, x, k, dd in zip(gp, gm, v, sc, wd)]
                 del gp, gm
                 if vp is not None:
                     torch._foreach_add_(w, vp, alpha=-be[-1])
                 al.append(dot(w, v))
+                if args.sharp_warm:
+                    Q.append([x.to('cpu', torch.bfloat16) for x in v])   # for the Ritz vector
                 torch._foreach_add_(w, v, alpha=-al[-1])
                 T = torch.diag(torch.tensor(al, dtype=torch.float64))
                 if be:
@@ -8843,20 +8891,33 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
                 b_ = math.sqrt(dot(w, w))
                 if not math.isfinite(lam) or b_ < 1e-12:
                     break
+                if (len(hist) >= args.sharp_min_iters and
+                        abs(hist[-1] - hist[-2]) <= args.sharp_tol * abs(hist[-1])):
+                    break                       # converged: the top Ritz value moved less than --sharp_tol
                 be.append(b_)
                 vp, v = v, [x / b_ for x in w]
+                del w
+            if args.sharp_warm and Q and math.isfinite(lam):
+                T = torch.diag(torch.tensor(al, dtype=torch.float64))
+                if len(al) > 1:
+                    bb = torch.tensor(be[:len(al) - 1], dtype=torch.float64)
+                    T += torch.diag(bb, 1) + torch.diag(bb, -1)
+                y = torch.linalg.eigh(T)[1][:, -1]
+                _sharp_vec = [sum(float(y[i]) * Q[i][j].float() for i in range(len(Q))) for j in range(len(w0))]
+                del Q
     finally:
         with torch.no_grad():
             for p, w in zip(ps, w0):
-                p.copy_(w.to(p.device))
+                p.copy_(w)
             for n, b in model.named_buffers():
                 b.copy_(bufs[n])
         for b, k, x in keep:             # the STEP / MEM line statistics of the training forward
             setattr(b, k, x)
         model.train(was)
+        del w0, sc
     conv = abs(hist[-1] - hist[-2]) / max(abs(hist[-1]), 1e-30) if len(hist) > 1 else float('nan')
     lim = _sgd_limit()
-    _emit(f'SHARP step {step:10} iters {len(hist)} | lam {lam:9.4f} | 2/lr {lim / lr0:9.4f} | eta*lam '
+    _emit(f'SHARP step {step:10} iters {len(hist)} fb {nfb}{" pre" if pre else ""}{" warm" if warm else ""} | lam {lam:9.4f} | 2/lr {lim / lr0:9.4f} | eta*lam '
           f'{lr0 * lam:7.4f} limit {lim:.2f} | conv {conv:.1e} | path ' +
           ' '.join(f'{x:.3g}' for x in hist[::max(1, len(hist) // 5)]) + f' | wall {time.time() - t0:.0f}s'
           + _sharp_steer(step, lr0, lam))
@@ -8979,7 +9040,7 @@ def _plateau_init():
 _sharpctl = dict(_ckpt_sharpctl) if args.schedule == 'sharp' and _ckpt_sharpctl else \
     dict(lr_a=args.lr_max, lr_b=args.lr_max, t0=0)
 if args.schedule == 'sharp':
-    assert args.sharp and args.optimizer == 'sgd', '--schedule sharp needs --sharp N and sgd'
+    assert args.sharp and args.optimizer in ('sgd', 'adamw'), '--schedule sharp needs --sharp N and sgd or adamw'
     print(f'--schedule sharp: {"resumed " if _ckpt_sharpctl else ""}{_sharpctl}', flush=True)
 
 
@@ -8994,6 +9055,8 @@ def _sharp_steer(step, lr, lam):
     """--schedule sharp: after a probe at lr, the lr to move to; the SHARP line's note."""
     if args.schedule != 'sharp' or not (math.isfinite(lam) and lam > 0):
         return ''
+    if step < args.sharp_warmup:
+        return f' | warmup to {args.lr_max:g} at {args.sharp_warmup}, not steering'
     cur = _sharp_lr(step)
     tgt = args.sharp_target * _sgd_limit() / 2          # --sharp_target is given for plain SGD (limit 2)
     new = cur * (tgt / (lr * lam)) ** args.sharp_gain
@@ -9007,7 +9070,8 @@ def _lr_factor(step):
     if args.schedule == 'const':
         return 1.0
     if args.schedule == 'sharp':
-        return _sharp_lr(step) / args.lr_max
+        w = 1.0 if args.sharp_warmup <= 0 else min(1.0, max(0, step) / args.sharp_warmup)
+        return w * _sharp_lr(step) / args.lr_max
     if args.schedule == 'plateau' and step >= args.lr_period:
         return _plateau_lr(step) / args.lr_max
     if args.schedule == 'decay':
