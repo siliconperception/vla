@@ -850,6 +850,10 @@ parser.add_argument('--sharp_warmup', default=0, type=int,
                          'probes reporting without steering; the controller takes over from --lr_max after')
 parser.add_argument('--sharp_eps', default=1e-3, type=float,
                     help='--sharp: the finite-difference step, relative to the norm of the weights')
+parser.add_argument('--dead', default=0, type=int, metavar='N',
+                    help='DEAD line every N steps: per ConvDelta block, for each ReLU of its convs, how many '
+                         'channels never fired (output > 0 anywhere in the batch and grid) in the training forwards '
+                         'of those N steps: a dead unit gets no gradient and cannot come back')
 parser.add_argument('--dw', default=0, type=int, metavar='N',
                     help='DW line every N steps: how far the trainable weights move, per group (conv, qkv, '
                          'mout, gate, dec, all): u the mean update (one per optimizer step, every --bptt '
@@ -8730,6 +8734,42 @@ _DW_GROUPS = (('conv', r'cd\.\d+\.mix\.'), ('qkv', r'cd\.\d+\.(qkv|qc)\.'), ('mo
 _dw = None
 
 
+_dead_fired, _dead_since, _dead_mute = {}, None, False
+
+
+def _dead_hook(key):
+    def hook(mod, inp, out):
+        if mod.training and args.dead and not _dead_mute:   # (not the --sharp probe's perturbed forwards)
+            f = (out.detach() > 0).flatten(2).any(2).any(0)       # [C]: fired anywhere this call
+            _dead_fired[key] = f if key not in _dead_fired else _dead_fired[key] | f
+    return hook
+
+
+if args.dead and model.cd is not None:
+    for _bi, _b in enumerate(model.cd):
+        for _li, _m in enumerate([m for m in _b.mix if isinstance(m, nn.ReLU)]):
+            _m.register_forward_hook(_dead_hook((_bi, _li)))
+
+
+def _dead_tick(step):
+    """--dead: every N steps a DEAD line, the channels of each block's conv ReLUs that never fired."""
+    global _dead_since
+    if not args.dead:
+        return
+    if _dead_since is None:
+        _dead_since = step
+    if step // args.dead == _dead_since // args.dead or not _dead_fired:
+        return
+    nb = 1 + max(b for b, _ in _dead_fired)
+    dead = {k: int(v.numel() - v.sum()) for k, v in _dead_fired.items()}
+    tot = sum(v.numel() for v in _dead_fired.values())
+    blocks = ' | '.join(f'b{b} ' + ' '.join(str(dead[k]) for k in sorted(dead) if k[0] == b) for b in range(nb))
+    C = next(iter(_dead_fired.values())).numel()
+    _emit(f'DEAD step {step:10} K {step - _dead_since} | {blocks} | of {C} | all {sum(dead.values()) / tot:.1%}')
+    _dead_fired.clear()
+    _dead_since = step
+
+
 def _dw_tick(step):
     """--dw: after each optimizer step, the step's update per group; every N steps a DW line.
     The copies of the weights live in host memory (the GPU has no room to spare): each update
@@ -8821,7 +8861,7 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
     ps = [p for p in _trainable if p.is_floating_point()]
     grp = {id(p): g for g in optimizer.param_groups for p in g['params']}
     lr0 = optimizer.param_groups[0]['lr']
-    pre = False
+    pre, dead = False, [0, 0]
 
     def scale(p):                       # the optimizer's coordinates: x = S^-1 w, so the Hessian there is S H S
         g = grp[id(p)]
@@ -8832,7 +8872,11 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
         nonlocal pre                    # adamw: S = (sqrt(v_hat) + eps)^-1/2, Adam's own preconditioner
         pre = True
         t = float(st['step'])
-        return (st['exp_avg_sq'].float() / (1 - g['betas'][1] ** t)).sqrt_().add_(g['eps']).rsqrt_().mul_(k)
+        vh = st['exp_avg_sq'].float() / (1 - g['betas'][1] ** t)
+        live = vh > g['eps'] ** 2       # no gradient for a long while (dead ReLU units): S would reach ~1e11 and the
+        dead[0] += int((~live).sum())   # finite difference would kick them back to life; left out (a measurement)
+        dead[1] += vh.numel()
+        return vh.sqrt_().add_(g['eps']).rsqrt_().mul_(k).mul_(live)
     with torch.no_grad():
         sc = [scale(p) for p in ps]
         w0 = [p.detach().float().clone() for p in ps]
@@ -8859,6 +8903,8 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
         return [torch.zeros_like(w) if x is None else x.detach().float() for w, x in zip(w0, g)]
 
     lam, hist, nfb, warm, top = float('nan'), [], 0, False, ''
+    global _dead_mute
+    _dead_mute = True
     try:
         with torch.random.fork_rng(devices=[Xb.device] if Xb.device.type == 'cuda' else []):
             torch.manual_seed(step)
@@ -8925,10 +8971,11 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
         for b, k, x in keep:             # the STEP / MEM line statistics of the training forward
             setattr(b, k, x)
         model.train(was)
+        _dead_mute = False
         del w0, sc
     conv = abs(hist[-1] - hist[-2]) / max(abs(hist[-1]), 1e-30) if len(hist) > 1 else float('nan')
     lim = _sgd_limit()
-    _emit(f'SHARP step {step:10} iters {len(hist)} fb {nfb}{" pre" if pre else ""}{" warm" if warm else ""} | lam {lam:9.4f} | 2/lr {lim / lr0:9.4f} | eta*lam '
+    _emit(f'SHARP step {step:10} iters {len(hist)} fb {nfb}{" pre" if pre else ""}{f" dead {dead[0] / dead[1]:.0%}" if dead[1] else ""}{" warm" if warm else ""} | lam {lam:9.4f} | 2/lr {lim / lr0:9.4f} | eta*lam '
           f'{lr0 * lam:7.4f} limit {lim:.2f} | conv {conv:.1e} | path ' +
           ' '.join(f'{x:.3g}' for x in hist[::max(1, len(hist) // 5)]) + f' | wall {time.time() - t0:.0f}s'
           + top + _sharp_steer(step, lr0, lam))
@@ -10032,6 +10079,7 @@ try:
                 optimizer.step()
                 _wema_step()
                 _dw_tick(i)
+                _dead_tick(i)
                 _pt('optimizer')
                 _sharp_probe(i, Xb, Yb, Rb, _blk_start)
                 # the state carried on: the window again with the updated weights, eval-mode BN
@@ -10109,6 +10157,7 @@ try:
                     _win_opt.zero_grad()
                 _wema_step()
                 _dw_tick(i)
+                _dead_tick(i)
                 _pt('optimizer')
                 # recompute this step's (--bptt: the block's) states with the updated weights
                 # (eval-mode BatchNorm), so the state carried forward is the one the model would
