@@ -675,6 +675,10 @@ parser.add_argument('--bptt', default=1, type=int, metavar='K',
                     help='truncated backpropagation through time: K steps run forward keeping the graph '
                          'through the register writes, then one backward of their mean loss and one '
                          'optimizer step (the gradient horizon grows from 1 token to up to K); 1 = off')
+parser.add_argument('--cd_mix_ckpt', default=False, action=argparse.BooleanOptionalAction,
+                    help='--convdelta: checkpoint each block\'s conv branch, recomputing it in the backward '
+                         '(one more conv forward; exact, BatchNorm statistics held): the window keeps the '
+                         'branch\'s input, not every conv\'s and BatchNorm\'s activations')
 parser.add_argument('--cd_scan_ckpt', default=True, action=argparse.BooleanOptionalAction,
                     help='--convdelta: checkpoint each --cd_chunk of the delta scan, so a block keeps only '
                          'chunk-boundary states, not the window\'s d^2 products. --no-cd_scan_ckpt under '
@@ -2257,10 +2261,14 @@ class ConvDeltaBlock(nn.Module):
         return patch(q), patch(k), v.view(M, F_, d, P).transpose(2, 3), b, loga
 
     def _mixed(self, u):
-        """u + the spatial mixing branch; the convs in bf16 on the GPU."""
-        with torch.autocast(u.device.type, dtype=torch.bfloat16, enabled=u.is_cuda):
-            m = self.mix(u)
-        return u + m.to(u.dtype) if self.res else m.to(u.dtype)
+        """u + the spatial mixing branch; the convs in bf16 on the GPU. --cd_mix_ckpt: recomputed in the
+        backward (exact; the BatchNorm statistics held), so the window keeps only the branch's input."""
+        if getattr(args, 'cd_mix_ckpt', False) and torch.is_grad_enabled():
+            m = torch.utils.checkpoint.checkpoint(self._branch, u, use_reentrant=False,
+                                                  context_fn=lambda: (contextlib.nullcontext(), self._bn_hold()))
+        else:
+            m = self._branch(u)
+        return u + m if self.res else m
 
     def _proj(self, u, qc=None):
         """u [M, C, S, S] -> q, k, v [M, P, H, d] (P = S*S positions), beta, loga [M, P, H].
