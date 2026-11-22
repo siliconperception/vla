@@ -194,6 +194,8 @@ def parselog(fn):
                     'sharp_target' in a else np.nan
                 if m.group(8):                  # the line's own target (vla.py from 2026-11-17)
                     tg = float(m.group(8))
+                elif 'not steering' in l:       # --sharp_warmup: no target yet
+                    tg = np.nan
                 sh[float(m.group(1))] = tuple(float(v) if v else np.nan for v in m.groups()[1:7]) + (tg,)
                 continue
             m = eg_pat.match(l)
@@ -387,6 +389,14 @@ def twin(ax, color, offset=0.0):
     return t
 
 
+def _logticks(a):
+    """Plain-number ticks at 1, 2, 5 x 10^k on a log axis (no 10^k labels, no unlabelled decades)."""
+    a.yaxis.set_major_locator(ticker.LogLocator(base=10, subs=(1.0, 2.0, 5.0)))
+    a.yaxis.set_minor_locator(ticker.LogLocator(base=10, subs=(3.0, 4.0, 6.0, 7.0, 8.0, 9.0)))
+    a.yaxis.set_major_formatter(ticker.FuncFormatter(lambda y, _: f'{y:g}'))
+    a.yaxis.set_minor_formatter(ticker.NullFormatter())
+
+
 def style(ax, ylabel, color='w'):
     ax.set_ylabel(ylabel, color=color, fontsize=9)
     ax.tick_params(axis='y', colors=color, labelsize=8)
@@ -481,7 +491,12 @@ if 'optimizer' in axes:
     if 'lr' in cols:
         t = twin(ax, CONTROL)
         hs += t.plot(step, cols['lr'], '-', color=CONTROL, linewidth=2.08, label='lr')
-        t.set_ylim(0, np.nanmax(cols['lr']) * 1.1 or 1)
+        lp = cols['lr'][np.isfinite(cols['lr']) & (cols['lr'] > 0)]
+        if lp.size:                     # log: a warmup from 0 and the controller's moves span decades
+            hi = lp.max()
+            t.set_yscale('log')
+            t.set_ylim(max(lp.min(), hi / 1e3) / 1.3, hi * 1.3)   # at most 3 decades, so the steady state reads
+            _logticks(t)
         t.set_ylabel('lr', fontsize=9)
         t.yaxis.set_major_formatter(ticker.FormatStrFormatter('%g'))
     if 'mom' in cols:
@@ -643,14 +658,6 @@ if 'dw' in axes:
     ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=len(hs))
     ax.set_title('DW: weight movement per group (u solid, left log; r dotted, right)', fontsize=8,
                  loc='left', pad=2)
-
-def _logticks(a):
-    """Plain-number ticks at 1, 2, 5 x 10^k on a log axis (no 10^k labels, no unlabelled decades)."""
-    a.yaxis.set_major_locator(ticker.LogLocator(base=10, subs=(1.0, 2.0, 5.0)))
-    a.yaxis.set_minor_locator(ticker.LogLocator(base=10, subs=(3.0, 4.0, 6.0, 7.0, 8.0, 9.0)))
-    a.yaxis.set_major_formatter(ticker.FuncFormatter(lambda y, _: f'{y:g}'))
-    a.yaxis.set_minor_formatter(ticker.NullFormatter())
-
 
 # SHARP: top Hessian eigenvalue against the SGD limit ---------------------------------------------
 if 'sharp' in axes:
