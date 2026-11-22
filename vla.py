@@ -326,6 +326,9 @@ parser.add_argument('--cd_no_gp', default=False, action=argparse.BooleanOptional
 parser.add_argument('--cd_mem_res', default=False, action=argparse.BooleanOptionalAction,
                     help='--cd_no_res: keep the add around the memory, x\' = u + out(S q) (a per-position '
                          'skip; the convs keep none)')
+parser.add_argument('--cd_act', default='relu', choices=['relu', 'silu'],
+                    help='--convdelta: the activation after each 3x3 conv in a block: relu, or silu (x sigmoid(x): '
+                         'smooth, its gradient never exactly 0, so a unit cannot die). Restored by --load')
 parser.add_argument('--cd_no_bn', default=False, action=argparse.BooleanOptionalAction,
                     help='--convdelta: no BatchNorm after the 3x3 convs (conv + ReLU only; the residual '
                          'adds carry the gradient). Restored by --load')
@@ -855,9 +858,9 @@ parser.add_argument('--sharp_warmup', default=0, type=int,
 parser.add_argument('--sharp_eps', default=1e-3, type=float,
                     help='--sharp: the finite-difference step, relative to the norm of the weights')
 parser.add_argument('--dead', default=0, type=int, metavar='N',
-                    help='DEAD line every N steps: per ConvDelta block, for each ReLU of its convs, how many '
+                    help='DEAD line every N steps: per ConvDelta block, for each activation of its convs, how many '
                          'channels never fired (output > 0 anywhere in the batch and grid) in the training forwards '
-                         'of those N steps: a dead unit gets no gradient and cannot come back')
+                         'of those N steps: a dead ReLU unit gets no gradient (a SiLU one still does, slightly)')
 parser.add_argument('--dw', default=0, type=int, metavar='N',
                     help='DW line every N steps: how far the trainable weights move, per group (conv, qkv, '
                          'mout, gate, dec, all): u the mean update (one per optimizer step, every --bptt '
@@ -1159,7 +1162,7 @@ _ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer'
               'layers', 'write_gate', 'convdelta', 'cd_heads', 'cd_dim', 'cd_taps', 'lm', 'grid_hist', 'grid_spiral', 'grid_rings',
               'cd_convs', 'cd_fw', 'cd_fw_kernel', 'cd_fw_dk', 'cd_neg', 'cd_band', 'cd_gamma', 'cd_stem', 'cd_delta_first', 'grid_conv1d', 'cd_recur',
               'cd_no_res', 'cd_no_cat', 'cd_no_gp', 'cd_mem_res', 'cd_mix_out', 'cd_mix_ch', 'cd_no_bn', 'cd_tau',
-              'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil')
+              'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil', 'cd_act')
 # architecture switches that can be loaded onto a trained model: when given on the command line,
 # the given value wins over the checkpoint's
 _ARCH_SWITCHES = ('cd_neg', 'cd_band', 'cd_gamma', 'cd_taps', 'grid_hist', 'grid_spiral', 'convdelta', 'cd_tau',
@@ -2051,7 +2054,7 @@ class ConvDeltaBlock(nn.Module):
 
     def __init__(self, C, H, d, taps, S, bn_momentum=0.1, n_convs=2, fw=0, fw_chunk=2, fw_kernel=0, fw_dk=64,
                  neg=False, band=0.0, gamma=False, delta_first=False, recur=False, no_res=False,
-                 mem_res=False, mix_out=False, mix_ch=0, no_bn=False, tau=None, qkv_conv=None, ceil=False):
+                 mem_res=False, mix_out=False, mix_ch=0, no_bn=False, tau=None, qkv_conv=None, ceil=False, act='relu'):
         super().__init__()
         self.res = not no_res                  # --cd_no_res: no residual adds around the convs ...
         self.mem_res = self.res or bool(mem_res)   # ... nor (unless --cd_mem_res) around the memory
@@ -2077,7 +2080,8 @@ class ConvDeltaBlock(nn.Module):
             raise SystemExit('--cd_mix_ch needs --cd_mix_out (the 1x1 back to --c_context)')
         self.mix = nn.Sequential(*[m for j in range(int(n_convs)) for m in
                                    (nn.Conv2d(C if j == 0 else Cm, Cm, 3, padding=1),
-                                    nn.Identity() if no_bn else nn.BatchNorm2d(Cm, **bn), nn.ReLU())])
+                                    nn.Identity() if no_bn else nn.BatchNorm2d(Cm, **bn),
+                                    nn.SiLU() if act == 'silu' else nn.ReLU())])
         if mix_out:                  # --cd_mix_out: a 1x1 conv after the convs, starting as the identity
             self.mix.append(nn.Conv2d(Cm, C, 1))
             with torch.no_grad():
@@ -3156,7 +3160,7 @@ class VLAModel(nn.Module, _HubMixin):
                  convdelta=0, cd_heads=6, cd_dim=32, cd_taps=4, cd_chunk=64, grid_hist=0, grid_spiral=False, grid_rings=False,
                  cd_convs=2, cd_fw=0, cd_fw_chunk=2, cd_fw_kernel=0, cd_fw_dk=64, cd_neg=False, cd_band=0.0, cd_gamma=False,
                  cd_stem=0, cd_delta_first=False, grid_conv1d=0,
-                 cd_recur=False, cd_no_res=False, cd_no_cat=False, cd_no_gp=False, cd_mem_res=False, cd_mix_out=False, cd_mix_ch=0, cd_no_bn=False, cd_tau=None, cd_qkv_conv=None, cd_ceil=False):
+                 cd_recur=False, cd_no_res=False, cd_no_cat=False, cd_no_gp=False, cd_mem_res=False, cd_mix_out=False, cd_mix_ch=0, cd_no_bn=False, cd_tau=None, cd_qkv_conv=None, cd_ceil=False, cd_act='relu'):
         super().__init__()
         from transformers import AutoModelForCausalLM
         repo = _TOKENIZERS[tokenizer]
@@ -3337,7 +3341,7 @@ class VLAModel(nn.Module, _HubMixin):
                                                 bool(cd_recur), bool(cd_no_res), bool(cd_mem_res),
                                                 bool(cd_mix_out), int(cd_mix_ch or 0), bool(cd_no_bn),
                                                 _block_taus(cd_tau, int(convdelta), int(cd_heads))[i], cd_qkv_conv,
-                                                bool(cd_ceil))
+                                                bool(cd_ceil), str(cd_act or 'relu'))
                                  for i in range(int(convdelta)))
                    if convdelta else None)
         self.cd_chunk, self.cd_ckpt = int(cd_chunk), False   # cd_ckpt: checkpoint each block (seq)
@@ -4820,7 +4824,7 @@ model = VLAModel(S=args.context, n_hidden=args.n_hidden, c_context=args.c_contex
                  grid_hist=args.grid_hist, grid_spiral=args.grid_spiral, grid_rings=args.grid_rings, cd_convs=args.cd_convs, cd_fw=args.cd_fw, cd_fw_chunk=args.cd_fw_chunk,
                  cd_fw_kernel=args.cd_fw_kernel, cd_fw_dk=args.cd_fw_dk, cd_neg=args.cd_neg, cd_band=args.cd_band, cd_gamma=args.cd_gamma,
                  cd_stem=args.cd_stem, cd_delta_first=args.cd_delta_first,
-                 grid_conv1d=args.grid_conv1d, cd_recur=args.cd_recur, cd_no_res=args.cd_no_res, cd_no_cat=args.cd_no_cat, cd_no_gp=args.cd_no_gp, cd_mem_res=args.cd_mem_res, cd_mix_out=args.cd_mix_out, cd_mix_ch=args.cd_mix_ch, cd_no_bn=args.cd_no_bn, cd_chunk=args.cd_chunk, cd_tau=args.cd_tau, cd_qkv_conv=args.cd_qkv_conv, cd_ceil=args.cd_ceil,
+                 grid_conv1d=args.grid_conv1d, cd_recur=args.cd_recur, cd_no_res=args.cd_no_res, cd_no_cat=args.cd_no_cat, cd_no_gp=args.cd_no_gp, cd_mem_res=args.cd_mem_res, cd_mix_out=args.cd_mix_out, cd_mix_ch=args.cd_mix_ch, cd_no_bn=args.cd_no_bn, cd_chunk=args.cd_chunk, cd_tau=args.cd_tau, cd_qkv_conv=args.cd_qkv_conv, cd_ceil=args.cd_ceil, cd_act=args.cd_act,
                  up_windows=[float(w) for w in str(args.up_ema).split(',') if w.strip()] if args.up_ema else None)
 if _loaded_ckpt is not None:
     _sd = _upgrade_state_dict(_loaded_ckpt['state_dict'])
@@ -8755,7 +8759,7 @@ def _dead_hook(key):
 
 if args.dead and model.cd is not None:
     for _bi, _b in enumerate(model.cd):
-        for _li, _m in enumerate([m for m in _b.mix if isinstance(m, nn.ReLU)]):
+        for _li, _m in enumerate([m for m in _b.mix if isinstance(m, (nn.ReLU, nn.SiLU))]):
             _m.register_forward_hook(_dead_hook((_bi, _li)))
 
 
