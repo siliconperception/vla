@@ -644,6 +644,12 @@ parser.add_argument('--sharp_target', default=3.0, type=float,
                          'scaled by the limit / 2 (heavy ball 2 (1 + m), --nesterov 2 (1 + m) / (1 + 2m))')
 parser.add_argument('--sharp_gain', default=0.5, type=float,
                     help='--schedule sharp: the share (in log lr) of the way to the target each probe moves')
+parser.add_argument('--sharp_median', default=1, type=int, metavar='K',
+                    help='--schedule sharp: steer on the median eta*lam of the last K probes (1 = each probe alone); '
+                         'a resume takes the earlier readings from the checkpoint\'s log')
+parser.add_argument('--sharp_max_move', default=0.0, type=float, metavar='F',
+                    help='--schedule sharp: a smooth bound on one probe\'s move, lr x F^tanh(log(move) / log F) '
+                         '(at most F x either way; 0 = no bound)')
 parser.add_argument('--sharp_ramp', default=20000, type=int,
                     help='--schedule sharp: steps over which the lr moves to its new value (geometric)')
 parser.add_argument('--lr_final',   default=1e-3, type=float, help='decay: final lr')
@@ -9044,6 +9050,9 @@ def _plateau_init():
 
 _sharpctl = dict(_ckpt_sharpctl) if args.schedule == 'sharp' and _ckpt_sharpctl else \
     dict(lr_a=args.lr_max, lr_b=args.lr_max, t0=0)
+if args.schedule == 'sharp' and args.sharp_median > 1 and 'el' not in _sharpctl and _ckpt_log:
+    _sharpctl["el"] = [float(m.group(2)) for m in re.finditer(r'^SHARP step +(\d+) .*?eta\*lam +(\S+)(.*)$', _ckpt_log, re.M)
+                       if int(m.group(1)) <= _start_step and 'not steering' not in m.group(3)][-args.sharp_median:]
 if args.schedule == 'sharp':
     assert args.sharp and args.optimizer in ('sgd', 'adamw'), '--schedule sharp needs --sharp N and sgd or adamw'
     print(f'--schedule sharp: {"resumed " if _ckpt_sharpctl else ""}{_sharpctl}', flush=True)
@@ -9064,10 +9073,19 @@ def _sharp_steer(step, lr, lam):
         return f' | warmup to {args.lr_max:g} at {args.sharp_warmup}, not steering'
     cur = _sharp_lr(step)
     tgt = args.sharp_target * _sgd_limit() / 2          # --sharp_target is given for plain SGD (limit 2)
-    new = cur * (tgt / (lr * lam)) ** args.sharp_gain
+    el = _sharpctl.setdefault('el', [])
+    el.append(lr * lam)
+    del el[:-max(1, args.sharp_median)]
+    m = float(np.median(el))
+    r = args.sharp_gain * math.log(tgt / m)             # the move in log lr
+    if args.sharp_max_move > 1:                         # smooth bound: at most F x either way
+        F = math.log(args.sharp_max_move)
+        r = F * math.tanh(r / F)
+    new = cur * math.exp(r)
     _sharpctl.update(lr_a=cur, lr_b=new, t0=int(step))
     sc = '' if abs(tgt - args.sharp_target) < 1e-9 else f' = {args.sharp_target:g} x lim/2'
-    return f' | lr {cur:.4g} -> {new:.4g} over {args.sharp_ramp} (target {tgt:.4g}{sc})'
+    md = f', median of {len(el)} {m:.4g}' if args.sharp_median > 1 else ''
+    return f' | lr {cur:.4g} -> {new:.4g} over {args.sharp_ramp} (target {tgt:.4g}{sc}{md})'
 
 
 def _lr_factor(step):
