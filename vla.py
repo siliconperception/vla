@@ -862,6 +862,9 @@ parser.add_argument('--sharp_fd', default='central', choices=['forward', 'centra
 parser.add_argument('--sharp_warmup', default=0, type=int,
                     help='--schedule sharp: the lr ramps linearly from 0 to --lr_max over this many steps, '
                          'probes reporting without steering; the controller takes over from --lr_max after')
+parser.add_argument('--sharp_hold', default=False, action=argparse.BooleanOptionalAction,
+                    help='--sharp_warmup: hold the lr constant at --lr_max over those steps instead of the ramp '
+                         'from 0 (probes still report without steering)')
 parser.add_argument('--sharp_eps', default=1e-3, type=float,
                     help='--sharp: the finite-difference step, relative to the norm of the weights')
 parser.add_argument('--dead', default=0, type=int, metavar='N',
@@ -9138,7 +9141,7 @@ def _sharp_steer(step, lr, lam):
     if args.schedule != 'sharp' or not (math.isfinite(lam) and lam > 0):
         return ''
     if step < args.sharp_warmup:
-        return f' | warmup to {args.lr_max:g} at {args.sharp_warmup}, not steering'
+        return f' | {"held at" if args.sharp_hold else "warmup to"} {args.lr_max:g} to {args.sharp_warmup}, not steering'
     cur = _sharp_lr(step)
     tgt = args.sharp_target * _sgd_limit() / 2          # --sharp_target is given for plain SGD (limit 2)
     el = _sharpctl.setdefault('el', [])
@@ -9161,7 +9164,7 @@ def _lr_factor(step):
     if args.schedule == 'const':
         return 1.0
     if args.schedule == 'sharp':
-        w = 1.0 if args.sharp_warmup <= 0 else min(1.0, max(0, step) / args.sharp_warmup)
+        w = 1.0 if args.sharp_warmup <= 0 or args.sharp_hold else min(1.0, max(0, step) / args.sharp_warmup)
         return w * _sharp_lr(step) / args.lr_max
     if args.schedule == 'plateau' and step >= args.lr_period:
         return _plateau_lr(step) / args.lr_max
