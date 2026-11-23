@@ -365,6 +365,13 @@ parser.add_argument('--cd_ceil', default=False, action=argparse.BooleanOptionalA
                          'w/2 and unbounded above). tau in (0.05, 2w + 0.05), w at g = 0; the 0.05-tick offset is '
                          'a smooth floor that keeps |log a| <= 20 (a >= 2e-9) for the scan. w stays learned. Not '
                          'with --cd_band. Restored by --load')
+parser.add_argument('--cd_tau_cap', default=0.0, type=float, metavar='C',
+                    help='--convdelta: a smooth ceiling on every decay window: log a - 1/C, so tau = 1/(1/tau_gate '
+                         '+ 1/C) < C ticks (affine in log a: the gate\'s gradient unchanged, nothing clipped). Under the '
+                         'default gate (unbounded above) rare outlier inputs drove sigmoid(g) to ~1e-21 (tau ~1e21): '
+                         '--tau_pl\'s tail term tau/TMAX then gave gradients ~1e10 and NaN when sigmoid underflowed '
+                         '(v733). 1e5 is far beyond a document (the state resets at each). 0: off. Restored by '
+                         '--load; can be given to a trained model')
 parser.add_argument('--tau_l2', default=0.0, type=float, metavar='LAMBDA',
                     help='--convdelta: an L2 penalty on every token\'s decay window tau = -1/log a (after the '
                          'gate; ticks): LAMBDA x the mean of (tau / --tau_l2_ref)^2 over the tokens, grid positions '
@@ -1162,11 +1169,11 @@ _ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer'
               'layers', 'write_gate', 'convdelta', 'cd_heads', 'cd_dim', 'cd_taps', 'lm', 'grid_hist', 'grid_spiral', 'grid_rings',
               'cd_convs', 'cd_fw', 'cd_fw_kernel', 'cd_fw_dk', 'cd_neg', 'cd_band', 'cd_gamma', 'cd_stem', 'cd_delta_first', 'grid_conv1d', 'cd_recur',
               'cd_no_res', 'cd_no_cat', 'cd_no_gp', 'cd_mem_res', 'cd_mix_out', 'cd_mix_ch', 'cd_no_bn', 'cd_tau',
-              'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil', 'cd_act')
+              'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil', 'cd_act', 'cd_tau_cap')
 # architecture switches that can be loaded onto a trained model: when given on the command line,
 # the given value wins over the checkpoint's
 _ARCH_SWITCHES = ('cd_neg', 'cd_band', 'cd_gamma', 'cd_taps', 'grid_hist', 'grid_spiral', 'convdelta', 'cd_tau',
-                  'cd_qkv_conv', 'dec_tree_kernels', 'dec_relu', 'dec_bn')
+                  'cd_qkv_conv', 'dec_tree_kernels', 'dec_relu', 'dec_bn', 'cd_tau_cap')
 
 
 def _parse_mix():
@@ -2297,6 +2304,8 @@ class ConvDeltaBlock(nn.Module):
             loga = -1.0 / (0.05 + 2 * torch.sigmoid(ga) / self.lam.exp())
         else:
             loga = -self.lam.exp() * 2 * torch.sigmoid(ga)
+        if getattr(args, 'cd_tau_cap', 0):  # smooth ceiling tau < C: loga never reaches 0
+            loga = loga - 1.0 / args.cd_tau_cap
         if self.training and args.tau_l2 and loga.requires_grad:
             loga = self._tau_l2(loga)
         if self.training and args.tau_pl and loga.requires_grad:
