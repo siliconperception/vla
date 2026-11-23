@@ -1,6 +1,6 @@
 """Draw docs/figures/vla_<model>.svg: one clock tick of a VLA model, 16:9 (1920 x 1080).
 
-usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662] [--out OUT]
+usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736] [--out OUT]
 
 v498: recurrent CNN + two order-2 Legendre memories (4096, 64 ticks) + copy + recall attention, never
 reset. v499: no registers, the recall attention's ring is the whole state, reset at each example.
@@ -44,12 +44,16 @@ v657: v650 with fixed base windows, 1 … 1,024 ticks log-spaced over all 42 hea
 each within x/÷4 (--cd_band 4), every document reset (--reset_prob 1), AdamW weight decay 0.01 (none on the
 gates), trained on FineWeb-Edu.
 v662: v657's model, trained on from AdamW to plain SGD (no momentum, no weight decay, lr 0.1 then 0.2);
-drawn as v657 with the training caption changed."""
+drawn as v657 with the training caption changed.
+v736: v646 with 12 heads of 24 per position (--cd_heads 12 --cd_dim 24), learned base windows starting
+1 … 64 ticks (--cd_windows 1:64) pulled toward a power-law spread (--tau_pl 0.1), every document reset, a
+1x1 read-out starting small (--cd_out_init 0.1), trained on FineWeb by SGD with Nesterov momentum 0.9 and the
+lr steered by the sharpness (--schedule sharp)."""
 import argparse
 import re
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662'))
+ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736'))
 ap.add_argument('--out', default=None)
 a = ap.parse_args()
 NAME = a.model                            # the title and file name
@@ -57,6 +61,9 @@ if a.model == 'v541':
     a.model = 'v540'                      # same model as v540
 if a.model in ('v594', 'v597'):
     a.model = 'v592'                      # same model as v592
+V736 = a.model == 'v736'                  # v646 + 12 heads x 24, windows 1 … 64 learned, every document reset
+if V736:
+    a.model = 'v646'
 if a.model == 'v662':
     a.model = 'v657'                      # same model as v657 (AdamW, then plain SGD)
 V657 = a.model == 'v657'                  # v650 + fixed base windows 1 … 1,024 (x/÷4 band), every document reset
@@ -1076,7 +1083,7 @@ def draw_v536():
     line([(RX + 110, 490), (RX + 140, 490)])
     line([(RX + 220, 490), (AX, 490), (AX, CYb + 18)])
     text(AX + 6, 420, 'y', 13, anchor='start', weight='bold')
-    if V657 or (not MO and not V2):       # (v583, v592: never reset)
+    if V657 or V736 or (not MO and not V2):   # (v583, v592: never reset)
         box(800 + OX, 790, 190, 50, '#ffffff', ['document start', 'S zeroed' if NF or NT else 'S and the FIFO zeroed'],
             size=11, dash=True)
         line([(895 + OX, 790), (895 + OX, 750)], dash=True, color='#757575')
@@ -1144,6 +1151,19 @@ def draw_v536():
                   .replace('49 × 6 × 32×32 = 301,056', '81 × 6 × 32×32 = 497,664')
                   .replace('each of the 49 positions', 'each of the 81 positions')
                   .replace('49 × 6 small', '81 × 6 small') for o in out]
+    if V736:                              # 12 heads x 24, windows 1 … 64 learned + tau_pl, reset, SGD Nesterov
+        out[:] = [o.replace('H 6 heads × d 32', 'H 12 heads × d 24')
+                  .replace('25.09M trainable · fixed state 4,463,424 values', '25.88M trainable · fixed state 5,388,768 values')
+                  .replace('the state never reset · AdamW, no weight decay',
+                           'every document reset · SGD, Nesterov momentum 0.9, lr steered by the sharpness')
+                  .replace('81×6×32×32', '81×12×24×24').replace('81 × 6 × 32×32 = 497,664', '81 × 12 × 24×24 = 559,872')
+                  .replace('81 × 6 small 32×32', '81 × 12 small 24×24').replace('per position: 6 heads × 32', 'per position: 12 heads × 24')
+                  .replace('d×d = 32×32', 'd×d = 24×24').replace('H = 6 heads of d = 32', 'H = 12 heads of d = 24')
+                  .replace('learned, starting log-spaced over the heads: 2 … 16,384 ticks',
+                           'learned, starting log-spaced over the heads: 1 … 64 ticks, pulled toward a power-law spread')
+                  .replace('(S: never reset; it carries across documents)', '(S and the FIFO: reset at each document start)')
+                  .replace('>S zeroed<', '>S and the FIFO zeroed<')
+                  for o in out]
     open(a.out or f'docs/figures/vla_{NAME}.svg', 'w').write('\n'.join(out))
 
 
