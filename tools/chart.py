@@ -433,6 +433,7 @@ if 'loss' in axes:
             ax.plot(a[:, 0], a[:, 2], ':', color=EV_COLORS[i % 5], linewidth=0.8, alpha=0.7,
                     label=f'EVALW {k} warm')
             vals += list(a[:, 1]) + list(a[:, 2])
+    n_best = 0                                      # best-EVAL labels drawn so far (stacked above the stars)
     for i, (k, a) in enumerate(sorted(ev.items())):
         if not a.size:
             continue
@@ -442,9 +443,12 @@ if 'loss' in axes:
         vals += list(a[:, 1]) + list(a[:, 2])
         b = int(np.argmin(a[:, 1]))
         ax.plot(a[b, 0], a[b, 1], '*', color='#ffeb3b', markersize=11, zorder=5)
-        ax.annotate(f'best {a[b, 1]:.4f}\n@ {_fmt_step(a[b, 0])}', (a[b, 0], a[b, 1]),
-                    textcoords='offset points', xytext=(0, -28), ha='center', fontsize=8,
-                    color='#ffeb3b', arrowprops=dict(arrowstyle='-', color='#ffeb3b', alpha=0.5))
+        tag = k.split('~', 1)[1] if '~' in k else 'live'
+        ax.annotate(f'best {tag} {a[b, 1]:.4f} @ {_fmt_step(a[b, 0])}', (a[b, 0], a[b, 1]),
+                    textcoords='offset points', xytext=(0, 22 + 14 * n_best), va='bottom',
+                    ha='right' if a[b, 0] > 0.85 * np.nanmax(step) else 'center',   # (kept inside the frame)
+                    fontsize=8, color='#ffeb3b', arrowprops=dict(arrowstyle='-', color='#ffeb3b', alpha=0.5))
+        n_best += 1                                 # stack the next series' label above this one
         if b != a.shape[0] - 1:
             ax.annotate(f'{a[-1, 1]:.4f}', (a[-1, 0], a[-1, 1]), textcoords='offset points',
                         xytext=(4, 6), fontsize=8, color=c)
