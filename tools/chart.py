@@ -310,7 +310,10 @@ else:
     if _cut:
         print(f'trimmed the first {_cut}/{step.size} samples (through step {x0:.0f}); '
               f'--outliers or --since keeps them')
-x1 = args.until if args.until is not None else step[-1]
+# default end: the last step any series reaches (a log cut at an eval ends with EVAL lines past the last STEP line)
+_last = [step[-1]] + [float(np.max(np.array(v, dtype=float).reshape(len(v), -1)[:, 0]))
+                      for v in list(d['ev'].values()) + list(d['bl'].values()) + [d['gs'], d['sh']] if len(v)]
+x1 = args.until if args.until is not None else max(_last)
 keep = (step >= x0) & (step <= x1)
 step = step[keep]
 cols = {k: v[keep] for k, v in cols.items()}
