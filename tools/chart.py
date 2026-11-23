@@ -411,7 +411,7 @@ def legend(ax, handles=None, loc='upper right'):
         ax.legend(handles=hs, loc=loc, fontsize=7, framealpha=0.3, ncol=min(4, len(hs)))
 
 
-CONTROL = '#ff1744'                             # bold red: the variables set by hand (lr, --sharp_target)
+CONTROL = '#ff1744'                             # red: the variables set by hand (lr, --sharp_target)
 EV_COLORS = ['#4fc3f7', '#81c784', '#f06292', '#ba68c8', '#ffd54f']
 
 # loss ---------------------------------------------------------------------------------------
@@ -490,7 +490,7 @@ if 'optimizer' in axes:
     style(ax, 'grad norm', 'y')
     if 'lr' in cols:
         t = twin(ax, CONTROL)
-        hs += t.plot(step, cols['lr'], '-', color=CONTROL, linewidth=2.08, label='lr')
+        hs += t.plot(step, cols['lr'], '-', color=CONTROL, linewidth=1.0, label='lr')
         lp = cols['lr'][np.isfinite(cols['lr']) & (cols['lr'] > 0)]
         if lp.size:                     # log: a warmup from 0 and the controller's moves span decades
             hi = lp.max()
@@ -505,7 +505,7 @@ if 'optimizer' in axes:
                      label='mom')
         t.set_ylim(0, max(1.0, np.nanmax(cols['mom']) * 1.05))
         t.set_ylabel('momentum', fontsize=9)
-    legend(ax, hs)
+    legend(ax, hs, 'lower right')
 
 # state --------------------------------------------------------------------------------------
 if 'state' in axes:
@@ -628,7 +628,7 @@ if 'other' in axes:
         rx, ry = roll(step, cols[k], args.smooth)
         hs += a_.plot(rx, ry, '-', color=c, linewidth=1.0, alpha=0.8, label=lab)
     style(ax, 'other STEP columns')
-    legend(ax, hs)
+    legend(ax, hs, 'lower right')
 
 # DW: weight movement per group ----------------------------------------------------------------
 DW_COLORS = dict(all='w', conv='#4fc3f7', qkv='#81c784', mout='#f06292', gate='#ffd54f', dec='#ba68c8')
@@ -669,7 +669,7 @@ if 'sharp' in axes:
         md = np.array([np.nanmedian(pe[i:i + 5]) for i in range(len(el))])
         hs += ax.plot(s, md, '-', color='#4fc3f7', linewidth=1.6, alpha=0.95, label='median of 5')
     if np.isfinite(tg).any():
-        hs += ax.step(s, tg, '-', where='post', color=CONTROL, linewidth=2.08, label='target')
+        hs += ax.step(s, tg, '-', where='post', color=CONTROL, linewidth=1.0, label='target')
     hs += ax.step(s, lim, ':', where='post', color='#9e9e9e', linewidth=1.1, label='limit')
     t = twin(ax, '#ff8a65')
     hs += t.plot(s, lam, '.:', color='#ff8a65', markersize=3, linewidth=0.9, alpha=0.7, label='lam (right)')
