@@ -33,7 +33,8 @@
 #   other      any STEP column not named above (tau, beta, win*, loss_<corpus>, ...), so nothing is dropped
 #   dw         DW lines: per weight group, u the mean update per optimizer step relative to the weights
 #              (left, log) and r net move / path length (right; dotted, with the 1/sqrt(K) jitter floor)
-# --view default draws restarts, loss, optimizer, other, dw and sharp; --view all draws every panel.
+#   babylm     EVALBL macro accuracy % per suite (blimp, supplement, ewok, entity); ema solid, live dashed
+# --view default draws restarts, loss, optimizer, other, babylm and sharp; --view all draws every panel.
 # A dotted vertical line marks every restart (STARTUP) on every panel.
 
 import argparse
@@ -64,7 +65,7 @@ parser.add_argument('--smooth', default=20, type=int,
 parser.add_argument('--no-restarts', dest='restarts', default=True, action='store_false',
                     help='do not mark the restarts')
 parser.add_argument('--view', default='default', choices=['default', 'all'],
-                    help='default: restarts, loss, grad/lr, tau (other STEP columns), DW and SHARP; all: every panel')
+                    help='default: restarts, loss, grad/lr, tau (other STEP columns), EVALBL and SHARP; all: every panel')
 parser.add_argument('--save', default=None, help='write the chart to this file instead of showing it')
 parser.add_argument('--dpi', default=110, type=int, help='--save resolution')
 args = parser.parse_args()
@@ -111,6 +112,7 @@ st_pat = re.compile(r'^STARTUP\s+step\s+(\d+)')
 dw_pat = re.compile(r'^DW\s+step\s+(\d+)\s+K\s+(\d+)\s+(.*)')
 sh_pat = re.compile(r'^SHARP\s+step\s+(\d+).*?\blam\s+' + _NUM + r'.*?2/lr\s+' + _NUM + r'.*?eta\*lam\s+' + _NUM
                     + r'\s+limit\s+' + _NUM + r'(?:.*?\|\s*lr\s+' + _NUM + r'\s+->\s+' + _NUM + r'(?:.*?\(target\s+' + _NUM + r')?)?')
+bl_pat = re.compile(r'^EVALBL\s+step\s+(\d+)\s+(\S+)\s+(\S+)\s+n\s+\d+\s+macro\s+' + _NUM + '%')
 dwg_pat = re.compile(r'\|\s*(\w+)\s+u\s+' + _NUM + r'\s+r\s+' + _NUM + r'\s+e\s+' + _NUM)
 
 # arguments that change at a restart without changing the training
@@ -125,6 +127,7 @@ def parselog(fn):
     ev, evw, evb, gs, eg = {}, {}, {}, [], {}
     dw = {}                                     # step -> (K, {group: (u, r, e)}); a resume repeats lines
     sh = {}                                     # step -> (lam, 2/lr, eta*lam, limit, lr from, lr to, target)
+    bl = {}                                     # (weights, suite) -> {step: macro %}; a resume repeats lines
     starts, argsets = [], []
     with open(fn, errors='replace') as f:
         for l in f:
@@ -187,6 +190,10 @@ def parselog(fn):
                 if g:
                     dw[float(m.group(1))] = (int(m.group(2)), g)
                 continue
+            m = bl_pat.match(l)
+            if m:
+                bl.setdefault((m.group(2), m.group(3)), {})[float(m.group(1))] = float(m.group(4))
+                continue
             m = sh_pat.match(l)
             if m:
                 a = argsets[-1] if argsets else {}
@@ -228,7 +235,8 @@ def parselog(fn):
     return dict(step=np.array(steps, dtype=float)[args.head:], wall=np.array(walls)[args.head:],
                 cols=cols, ev=ev, evw=evw, evb=evb, gs=np.array(gs, dtype=float).reshape(-1, 5),
                 eg=eg, restarts=restarts, dw=dict(sorted(dw.items())),
-                sh=np.array([(k,) + v for k, v in sorted(sh.items())], dtype=float).reshape(-1, 8))
+                sh=np.array([(k,) + v for k, v in sorted(sh.items())], dtype=float).reshape(-1, 8),
+                bl={k: np.array(sorted(v.items()), dtype=float).reshape(-1, 2) for k, v in bl.items()})
 
 
 print('loading', args.log)
@@ -327,6 +335,8 @@ gs = d['gs'][_in(d['gs'][:, 0])] if d['gs'].size else d['gs']
 restarts = [(s, c) for s, c in d['restarts'] if x0 < s <= x1] if args.restarts else []
 dw = {s: v for s, v in d['dw'].items() if x0 <= s <= x1}
 sh = d['sh'][_in(d['sh'][:, 0])] if d['sh'].size else d['sh']
+bl = {k: v[_in(v[:, 0])] for k, v in d['bl'].items()}
+bl = {k: v for k, v in bl.items() if v.size}
 
 
 def roll(x, y, w):
@@ -362,14 +372,15 @@ _have = dict(
     data=bool(_data_cols) or walls.size > 1,
     other=bool(_other),
     dw=bool(dw),
+    babylm=bool(bl),
     sharp=bool(sh.size),
 )
-_VIEW = dict(default=('restarts', 'loss', 'optimizer', 'other', 'dw', 'sharp'))
+_VIEW = dict(default=('restarts', 'loss', 'optimizer', 'other', 'babylm', 'sharp'))
 panels = [p for p, h in _have.items() if h and (args.view == 'all' or p in _VIEW[args.view])]
 if not panels:
     raise SystemExit('nothing to draw')
 HEIGHT = dict(restarts=2.1, loss=3.6, distance=2.2, optimizer=2.2, state=2.0, generation=2.2, diag=2.0, data=1.8,
-              other=2.0, dw=2.6, sharp=2.4)
+              other=2.0, dw=2.6, babylm=2.4, sharp=2.4)
 
 plt.style.use('dark_background')
 fig = plt.figure(figsize=(15, 1.2 + sum(HEIGHT[p] for p in panels)))
@@ -664,6 +675,27 @@ if 'dw' in axes:
                  loc='left', pad=2)
 
 # SHARP: top Hessian eigenvalue against the SGD limit ---------------------------------------------
+if 'babylm' in axes:                            # EVALBL: macro accuracy per suite; ema solid, live dashed
+    ax = axes['babylm']
+    hs = []
+    suites = sorted({k[1] for k in bl}, key=lambda x: ('blimp', 'supplement', 'ewok', 'entity').index(x)
+                    if x in ('blimp', 'supplement', 'ewok', 'entity') else 9)
+    BLC = ['#4fc3f7', '#81c784', '#f06292', '#ffd54f', '#ba68c8', '#ff8a65']
+    for (w, su), a in sorted(bl.items(), key=lambda kv: (suites.index(kv[0][1]), kv[0][0] == 'live')):
+        c = BLC[suites.index(su) % len(BLC)]
+        live = w == 'live'
+        hs += ax.plot(a[:, 0], a[:, 1], 'o--' if live else 'o-', color=c, markersize=3.5 if not live else 2.5,
+                      linewidth=1.0 if not live else 0.8, alpha=0.6 if live else 0.95, label=f'{su} ({w})')
+        ax.annotate(f'{a[-1, 1]:.1f}', (a[-1, 0], a[-1, 1]), textcoords='offset points', xytext=(4, 2),
+                    fontsize=7, color=c)
+    ax.axhline(50, color='#9e9e9e', linestyle=':', linewidth=0.8, alpha=0.6)
+    style(ax, 'EVALBL macro %', '#4fc3f7')
+    v = np.concatenate([a[:, 1] for a in bl.values()])
+    ax.set_ylim(min(v.min(), 50) - 2, max(v.max(), 50) + 0.35 * (max(v.max(), 50) - min(v.min(), 50) + 4))
+    legend(ax, hs, 'upper left')                # (the headroom above keeps it off the points)
+    ax.set_title('EVALBL: BabyLM eval suites, macro accuracy % (chance 50 for the pair suites)', fontsize=8,
+                 loc='left', pad=2)
+
 if 'sharp' in axes:
     ax = axes['sharp']
     s, lam, inv, el, lim, _, lr_to, tg = sh.T
