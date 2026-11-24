@@ -35,7 +35,7 @@
 #              (left, log) and r net move / path length (right; dotted, with the 1/sqrt(K) jitter floor)
 #   babylm     EVALBL macro accuracy % per suite (blimp, supplement, ewok, entity); ema solid, live dashed
 # --view default draws restarts, loss, optimizer, other, babylm and sharp; --view all draws every panel.
-# A dotted vertical line marks every restart (STARTUP) on every panel.
+# A dotted vertical line marks every restart (STARTUP) that changed the training on every panel (--all_restarts: all).
 
 import argparse
 import datetime
@@ -64,6 +64,9 @@ parser.add_argument('--smooth', default=20, type=int,
                     help='rolling-mean window over STEP samples for the training loss line')
 parser.add_argument('--no-restarts', dest='restarts', default=True, action='store_false',
                     help='do not mark the restarts')
+parser.add_argument('--all_restarts', default=False, action='store_true',
+                    help='mark every restart; by default only those that changed a training argument (not a '
+                         'plain resume, nor one that changed only evals, generation or logging)')
 parser.add_argument('--view', default='default', choices=['default', 'all'],
                     help='default: restarts, loss, grad/lr, tau (other STEP columns), EVALBL and SHARP; all: every panel')
 parser.add_argument('--save', default=None, help='write the chart to this file instead of showing it')
@@ -119,7 +122,14 @@ dwg_pat = re.compile(r'\|\s*(\w+)\s+u\s+' + _NUM + r'\s+r\s+' + _NUM + r'\s+e\s+
 _ARG_NOISE = {'seed', 'load', 'save', 'log', 'min_p', 'decay_start', 'mom_start', 'run_steps',
               'push_dir', 'card', 'eval_json', 'doc_log_file', 'free_save', 'video_save',
               'prompt_tune_save', 'hub_repo', 'pretrained', 'revision', 'hub_tag', 'push',
-              'private'}
+              'private',
+              # evals, generation and logging: they change what the log reports, not the weights
+              'eval', 'monitor', 'dead', 'checkpoint', 'doc_log', 'gen_vis', 'sample_vis', 'fluency_target'}
+_ARG_NOISE_PREFIX = ('eval_', 'gen_')
+
+
+def _noise(k):
+    return k in _ARG_NOISE or k.startswith(_ARG_NOISE_PREFIX)
 
 
 def parselog(fn):
@@ -230,8 +240,9 @@ def parselog(fn):
         a = starts[j - 1][1] if j else None
         if a is not None and b is not None:
             changed = [f'{k} {b[k].strip(chr(39))}' for k in b
-                       if k not in _ARG_NOISE and a.get(k) != b[k]]
-        restarts.append((s, changed))
+                       if not _noise(k) and a.get(k) != b[k]]
+        if changed or args.all_restarts:        # a plain resume, or one that changed only evals or logging,
+            restarts.append((s, changed))       # does not change the training: not drawn
     return dict(step=np.array(steps, dtype=float)[args.head:], wall=np.array(walls)[args.head:],
                 cols=cols, ev=ev, evw=evw, evb=evb, gs=np.array(gs, dtype=float).reshape(-1, 5),
                 eg=eg, restarts=restarts, dw=dict(sorted(dw.items())),
