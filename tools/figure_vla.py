@@ -1,6 +1,6 @@
 """Draw docs/figures/vla_<model>.svg: one clock tick of a VLA model, 16:9 (1920 x 1080).
 
-usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736] [--out OUT]
+usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739] [--out OUT]
 
 v498: recurrent CNN + two order-2 Legendre memories (4096, 64 ticks) + copy + recall attention, never
 reset. v499: no registers, the recall attention's ring is the whole state, reset at each example.
@@ -48,12 +48,14 @@ drawn as v657 with the training caption changed.
 v736: v646 with 12 heads of 24 per position (--cd_heads 12 --cd_dim 24), learned base windows starting
 1 … 64 ticks (--cd_windows 1:64) pulled toward a power-law spread (--tau_pl 0.1), every document reset, a
 1x1 read-out starting small (--cd_out_init 0.1), trained on FineWeb by SGD with Nesterov momentum 0.9 and the
-lr steered by the sharpness (--schedule sharp)."""
+lr steered by the sharpness (--schedule sharp).
+v739: v736's model trained by plain SGD (no momentum), the lr ramped 0 -> 0.5 over 250K steps, then steered by the
+sharpness; drawn as v736 with the training caption changed."""
 import argparse
 import re
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736'))
+ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739'))
 ap.add_argument('--out', default=None)
 a = ap.parse_args()
 NAME = a.model                            # the title and file name
@@ -61,6 +63,9 @@ if a.model == 'v541':
     a.model = 'v540'                      # same model as v540
 if a.model in ('v594', 'v597'):
     a.model = 'v592'                      # same model as v592
+V739 = a.model == 'v739'                  # v736's model, plain SGD (lr ramp, then the sharpness controller)
+if V739:
+    a.model = 'v736'
 V736 = a.model == 'v736'                  # v646 + 12 heads x 24, windows 1 … 64 learned, every document reset
 if V736:
     a.model = 'v646'
@@ -1144,6 +1149,9 @@ def draw_v536():
                   .replace('α = exp(−2 exp(λ) σ(·)), λ per head', 'α = exp(−4^tanh(·) / w), w fixed per head')
                   .replace('>S zeroed<', '>S and the FIFO zeroed<')
                   for o in out]
+        if V739:
+            out[:] = [o.replace('SGD, Nesterov momentum 0.9, lr steered by the sharpness',
+                                'SGD, lr ramped then steered by the sharpness') for o in out]
     if NAME == 'v662':                    # AdamW, then plain SGD
         out[:] = [o.replace('AdamW, weight decay 0.01', 'AdamW (weight decay 0.01), then plain SGD') for o in out]
     if V646:                              # a 9x9 grid, 16 rows
@@ -1164,6 +1172,9 @@ def draw_v536():
                   .replace('(S: never reset; it carries across documents)', '(S and the FIFO: reset at each document start)')
                   .replace('>S zeroed<', '>S and the FIFO zeroed<')
                   for o in out]
+        if V739:
+            out[:] = [o.replace('SGD, Nesterov momentum 0.9, lr steered by the sharpness',
+                                'SGD, lr ramped then steered by the sharpness') for o in out]
     open(a.out or f'docs/figures/vla_{NAME}.svg', 'w').write('\n'.join(out))
 
 
