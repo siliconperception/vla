@@ -805,6 +805,15 @@ parser.add_argument('--eval_babylm', default=0,   type=int, metavar='K',
                          '--weight_ema average (live weights without one). About 2 min on the GPU. Data: BabyLM-community/BabyLM-2026-Strict-Evals in the HF '
                          'cache; EWoK unzipped (its zip\'s password is in the pipeline README) to '
                          '$VLA_DATA/babylm2026_evals')
+parser.add_argument('--eval_bench', default=0,    type=int, metavar='N',
+                    help='EVALSB: standard zero-shot multiple-choice benchmarks (HellaSwag, ARC-Easy, '
+                         'ARC-Challenge, PIQA, WinoGrande, MMLU), up to N items from each (a fixed random subset; '
+                         '-1 = all), on the first --weight_ema average, at every --eval_bench_every-th eval and '
+                         'under --eval. Prompts as EleutherAI lm-evaluation-harness writes them; each choice '
+                         'scored as --eval_babylm scores a candidate (summed nats of its tokens from a zero '
+                         'state). acc picks the lowest summed nats, acc_norm the lowest per character')
+parser.add_argument('--eval_bench_every', default=8, type=int, metavar='K',
+                    help='--eval_bench: run at every K-th eval')
 parser.add_argument('--eval_pairs', default=0,    type=int, metavar='N',
                     help='EVALM (every eval): minimal pairs, each sentence read '
                          'from a zero state; share '
@@ -7649,7 +7658,8 @@ def _bl_report(step, tag):
             off += len(cs)
         u = {k: 100.0 * np.mean(v) for k, v in acc.items()}
         macro = float(np.mean(list(u.values())))
-        _eval_results.setdefault('babylm', {}).setdefault(tag, {})[name] = dict(macro=macro, uid=u)
+        _eval_results.setdefault('babylm', {}).setdefault(tag, {})[name] = dict(
+            macro=macro, uid=u, n=len(items), chance=100.0 * float(np.mean([1.0 / len(cs) for _, _, cs in items])))
         if name == 'blimp':
             parts = [f'{g} {np.mean([u[x] for x in sorted(v)]):.1f}' for g, v in sorted(grp.items())]
         elif name == 'ewok':
@@ -7658,7 +7668,8 @@ def _bl_report(step, tag):
             parts = [f'{_BL_SUPP.get(k, k)} {u[k]:.1f}' for k in sorted(u)]
         else:
             parts = [f'{k} {u[k]:.1f}' for k in sorted(u)]
-        _emit(f'EVALBL step {step:10} {tag:6} {name:10} n{len(items):6} macro {macro:5.1f}% | ' + ' '.join(parts) +
+        _emit(f'EVALBL step {step:10} {tag:6} {name:10} n{len(items):6} macro {macro:5.1f}% '
+              f'chance {_eval_results["babylm"][tag][name]["chance"]:4.1f}% | ' + ' '.join(parts) +
               f' | wall {time.time() - t0:.1f}s')
 
 
@@ -7674,6 +7685,96 @@ def _babylm_eval(step):
     _wema_swap(T)
     try:
         _bl_report(step, f'ema{T // 1000}K' if T % 1000 == 0 else f'ema{T}')
+    finally:
+        _wema_swap(T)
+
+
+_sb_tasks = {}               # EVALSB: benchmark -> [(gold, [(ids, k), ...], [completion chars, ...])]
+
+
+def _sb_hellaswag_pre(t):
+    """lm-evaluation-harness's HellaSwag text cleanup."""
+    t = t.strip().replace(' [title]', '. ')
+    return re.sub(r'\[.*?\]', '', t).replace('  ', ' ')
+
+
+def _sb_load(N):
+    """The --eval_bench items, zero-shot, prompts as lm-evaluation-harness writes them. Each item is
+    (gold index, candidates, completion lengths): a candidate is the prompt plus one choice, scored on
+    the choice's tokens only (_bl_cand)."""
+    from datasets import load_dataset
+
+    def mc(prompt, choices, gold):
+        conts = [' ' + c for c in choices]
+        return gold, [_bl_cand(prompt + c, c) for c in conts], [len(c) for c in conts]
+
+    def wino(d):                                         # partial scoring: the option sets the context,
+        i = d['sentence'].index('_')                     # the shared rest of the sentence is scored
+        rest = ' ' + d['sentence'][i + 1:].strip()
+        opts = [d['option1'], d['option2']]
+        return int(d['answer']) - 1, [_bl_cand(d['sentence'][:i] + o + rest, rest) for o in opts], [len(rest)] * 2
+
+    L = '\n'.join
+    src = {
+        'hellaswag': (('Rowan/hellaswag',), 'validation', lambda d: mc(
+            _sb_hellaswag_pre(d['activity_label'] + ': ' + d['ctx_a'] + ' ' + d['ctx_b'].capitalize()),
+            [_sb_hellaswag_pre(e) for e in d['endings']], int(d['label']))),
+        'arc_easy': (('allenai/ai2_arc', 'ARC-Easy'), 'test', lambda d: mc(
+            f'Question: {d["question"]}\nAnswer:', d['choices']['text'], d['choices']['label'].index(d['answerKey']))),
+        'arc_challenge': (('allenai/ai2_arc', 'ARC-Challenge'), 'test', lambda d: mc(
+            f'Question: {d["question"]}\nAnswer:', d['choices']['text'], d['choices']['label'].index(d['answerKey']))),
+        'piqa': (('baber/piqa',), 'validation', lambda d: mc(
+            f'Question: {d["goal"]}\nAnswer:', [d['sol1'], d['sol2']], int(d['label']))),
+        'winogrande': (('allenai/winogrande', 'winogrande_xl'), 'validation', wino),
+        'mmlu': (('cais/mmlu', 'all'), 'test', lambda d: mc(
+            f'The following are multiple choice questions (with answers) about {d["subject"].replace("_", " ")}.'
+            f'\n\n{d["question"].strip()}\n' + L(f'{k}. {c}' for k, c in zip('ABCD', d['choices'])) + '\nAnswer:',
+            list('ABCD'), int(d['answer']))),
+    }
+    for name, (ds, split, fmt) in src.items():
+        try:
+            rows = load_dataset(*ds, split=split)
+        except Exception as e:                           # noqa: BLE001
+            print(f'--eval_bench: {name} not loaded ({e!r}); skipped', flush=True)
+            continue
+        idx = list(range(len(rows)))
+        if 0 < N < len(idx):
+            idx = sorted(random.Random(1234).sample(idx, N))     # the same subset at every eval
+        _sb_tasks[name] = [fmt(rows[i]) for i in idx]
+    print('--eval_bench: ' + ', '.join(f'{k} {len(v)}' for k, v in _sb_tasks.items()), flush=True)
+
+
+def _sb_report(step, tag):
+    """EVALSB lines for the weights in place, one per benchmark."""
+    res = _eval_results.setdefault('bench', {}).setdefault(tag, {})
+    for name, items in _sb_tasks.items():
+        t0 = time.time()
+        nats = _bl_nats([c for _, cs, _ in items for c in cs])
+        hit, hitn, chance, off = 0, 0, 0.0, 0
+        for gold, cs, ln in items:
+            v = nats[off:off + len(cs)]
+            hit += int(np.argmin(v) == gold)
+            hitn += int(np.argmin(v / np.asarray(ln)) == gold)
+            chance += 1.0 / len(cs)
+            off += len(cs)
+        n = len(items)
+        res[name] = dict(acc=100.0 * hit / n, acc_norm=100.0 * hitn / n, n=n, chance=100.0 * chance / n)
+        _emit(f'EVALSB step {step:10} {tag:6} {name:13} n{n:6} acc {res[name]["acc"]:5.1f}% '
+              f'norm {res[name]["acc_norm"]:5.1f}% chance {res[name]["chance"]:4.1f}% | wall {time.time() - t0:.1f}s')
+
+
+def _bench_eval(step):
+    """EVALSB (see --eval_bench) on the first --weight_ema average (live weights without one, and
+    under --eval), like EVALBL."""
+    if not _sb_tasks:
+        _sb_load(args.eval_bench)
+    T = next(iter(globals().get('_wema') or {}), None)
+    if T is None:
+        _sb_report(step, 'live')
+        return
+    _wema_swap(T)
+    try:
+        _sb_report(step, f'ema{T // 1000}K' if T % 1000 == 0 else f'ema{T}')
     finally:
         _wema_swap(T)
 
@@ -7820,7 +7921,9 @@ def _heldout_eval(step):
                    (_hold_eval, args.eval_hold), (_free_eval, args.eval_free and rare),
                    (_wp_samples, args.eval_wp),
                    (_babylm_eval, args.eval_babylm and (args.eval or not args.eval_interval or
-                                                        (step // args.eval_interval) % args.eval_babylm == 0))):
+                                                        (step // args.eval_interval) % args.eval_babylm == 0)),
+                   (_bench_eval, args.eval_bench and (args.eval or not args.eval_interval or
+                                                      (step // args.eval_interval) % max(1, args.eval_bench_every) == 0))):
         if on and not _eval_failed.get(fn.__name__):
             try:
                 fn(step)
