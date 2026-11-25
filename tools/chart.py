@@ -33,7 +33,9 @@
 #   other      any STEP column not named above (tau, beta, win*, loss_<corpus>, ...), so nothing is dropped
 #   dw         DW lines: per weight group, u the mean update per optimizer step relative to the weights
 #              (left, log) and r net move / path length (right; dotted, with the 1/sqrt(K) jitter floor)
-#   babylm     EVALBL macro accuracy % per suite (blimp, supplement, ewok, entity); ema solid, live dashed
+#   babylm     eval accuracy %: EVALBL macro per BabyLM suite (blimp, supplement, ewok, entity; circles, ema solid,
+#              live dashed) and EVALSB acc per standard benchmark (hellaswag, arc, piqa, winogrande, mmlu; squares),
+#              with a dotted line at each task's chance (20, 25, 50)
 # --view default draws restarts, loss, optimizer, other, babylm and sharp; --view all draws every panel.
 # A dotted vertical line marks every restart (STARTUP) that changed the training on every panel (--all_restarts: all).
 
@@ -46,6 +48,7 @@ import numpy as np
 import matplotlib
 import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
+import matplotlib.transforms as mtransforms
 
 parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 parser.add_argument('--log', help='log file name', default='log')
@@ -115,7 +118,10 @@ st_pat = re.compile(r'^STARTUP\s+step\s+(\d+)')
 dw_pat = re.compile(r'^DW\s+step\s+(\d+)\s+K\s+(\d+)\s+(.*)')
 sh_pat = re.compile(r'^SHARP\s+step\s+(\d+).*?\blam\s+' + _NUM + r'.*?2/lr\s+' + _NUM + r'.*?eta\*lam\s+' + _NUM
                     + r'\s+limit\s+' + _NUM + r'(?:.*?\|\s*lr\s+' + _NUM + r'\s+->\s+' + _NUM + r'(?:.*?\(target\s+' + _NUM + r')?)?')
-bl_pat = re.compile(r'^EVALBL\s+step\s+(\d+)\s+(\S+)\s+(\S+)\s+n\s+\d+\s+macro\s+' + _NUM + '%')
+bl_pat = re.compile(r'^EVALBL\s+step\s+(\d+)\s+(\S+)\s+(\S+)\s+n\s+\d+\s+macro\s+' + _NUM + r'%(?:\s+chance\s+'
+                    + _NUM + '%)?')
+sb_pat = re.compile(r'^EVALSB\s+step\s+(\d+)\s+(\S+)\s+(\S+)\s+n\s*\d+\s+acc\s+' + _NUM + r'%.*?chance\s+' + _NUM + '%')
+BL_CHANCE = dict(entity=20.0)                   # older EVALBL lines have no chance field (pair suites: 50)
 dwg_pat = re.compile(r'\|\s*(\w+)\s+u\s+' + _NUM + r'\s+r\s+' + _NUM + r'\s+e\s+' + _NUM)
 
 # arguments that change at a restart without changing the training
@@ -138,6 +144,7 @@ def parselog(fn):
     dw = {}                                     # step -> (K, {group: (u, r, e)}); a resume repeats lines
     sh = {}                                     # step -> (lam, 2/lr, eta*lam, limit, lr from, lr to, target)
     bl = {}                                     # (weights, suite) -> {step: macro %}; a resume repeats lines
+    chance, bench = {}, set()                   # suite -> chance %; the EVALSB benchmarks among the suites
     starts, argsets = [], []
     with open(fn, errors='replace') as f:
         for l in f:
@@ -203,6 +210,13 @@ def parselog(fn):
             m = bl_pat.match(l)
             if m:
                 bl.setdefault((m.group(2), m.group(3)), {})[float(m.group(1))] = float(m.group(4))
+                chance[m.group(3)] = float(m.group(5)) if m.group(5) else BL_CHANCE.get(m.group(3), 50.0)
+                continue
+            m = sb_pat.match(l)
+            if m:                                   # a benchmark rides in bl, its key marked by chance/bench
+                bl.setdefault((m.group(2), m.group(3)), {})[float(m.group(1))] = float(m.group(4))
+                chance[m.group(3)] = float(m.group(5))
+                bench.add(m.group(3))
                 continue
             m = sh_pat.match(l)
             if m:
@@ -247,7 +261,8 @@ def parselog(fn):
                 cols=cols, ev=ev, evw=evw, evb=evb, gs=np.array(gs, dtype=float).reshape(-1, 5),
                 eg=eg, restarts=restarts, dw=dict(sorted(dw.items())),
                 sh=np.array([(k,) + v for k, v in sorted(sh.items())], dtype=float).reshape(-1, 8),
-                bl={k: np.array(sorted(v.items()), dtype=float).reshape(-1, 2) for k, v in bl.items()})
+                bl={k: np.array(sorted(v.items()), dtype=float).reshape(-1, 2) for k, v in bl.items()},
+                chance=chance, bench=bench)
 
 
 print('loading', args.log)
@@ -394,7 +409,7 @@ panels = [p for p, h in _have.items() if h and (args.view == 'all' or p in _VIEW
 if not panels:
     raise SystemExit('nothing to draw')
 HEIGHT = dict(restarts=2.1, loss=3.6, distance=2.2, optimizer=2.2, state=2.0, generation=2.2, diag=2.0, data=1.8,
-              other=2.0, dw=2.6, babylm=2.4, sharp=2.4)
+              other=2.0, dw=2.6, babylm=3.0, sharp=2.4)
 
 plt.style.use('dark_background')
 fig = plt.figure(figsize=(15, 1.2 + sum(HEIGHT[p] for p in panels)))
@@ -692,23 +707,38 @@ if 'dw' in axes:
 if 'babylm' in axes:                            # EVALBL: macro accuracy per suite; ema solid, live dashed
     ax = axes['babylm']
     hs = []
-    suites = sorted({k[1] for k in bl}, key=lambda x: ('blimp', 'supplement', 'ewok', 'entity').index(x)
-                    if x in ('blimp', 'supplement', 'ewok', 'entity') else 9)
-    BLC = ['#4fc3f7', '#81c784', '#f06292', '#ffd54f', '#ba68c8', '#ff8a65']
+    ORDER = ('blimp', 'supplement', 'ewok', 'entity', 'hellaswag', 'arc_easy', 'arc_challenge', 'piqa',
+             'winogrande', 'mmlu')
+    suites = sorted({k[1] for k in bl}, key=lambda x: (ORDER.index(x) if x in ORDER else 99, x))
+    BLC = ['#4fc3f7', '#81c784', '#f06292', '#ffd54f', '#ba68c8', '#ff8a65', '#e0e0e0', '#4db6ac', '#aed581',
+           '#a1887f', '#ffb74d', '#90a4ae']
+    chance, bench = d['chance'], d['bench']
+    ends = []                                       # last ema value of each task, labelled after the limits are set
     for (w, su), a in sorted(bl.items(), key=lambda kv: (suites.index(kv[0][1]), kv[0][0] == 'live')):
         c = BLC[suites.index(su) % len(BLC)]
-        live = w == 'live'
-        hs += ax.plot(a[:, 0], a[:, 1], 'o--' if live else 'o-', color=c, markersize=3.5 if not live else 2.5,
-                      linewidth=1.0 if not live else 0.8, alpha=0.6 if live else 0.95, label=f'{su} ({w})')
-        ax.annotate(f'{a[-1, 1]:.1f}', (a[-1, 0], a[-1, 1]), textcoords='offset points', xytext=(4, 2),
-                    fontsize=7, color=c)
-    ax.axhline(50, color='#9e9e9e', linestyle=':', linewidth=0.8, alpha=0.6)
-    style(ax, 'EVALBL macro %', '#4fc3f7')
-    v = np.concatenate([a[:, 1] for a in bl.values()])
-    ax.set_ylim(min(v.min(), 50) - 2, max(v.max(), 50) + 0.35 * (max(v.max(), 50) - min(v.min(), 50) + 4))
-    legend(ax, hs, 'upper left')                # (the headroom above keeps it off the points)
-    ax.set_title('EVALBL: BabyLM eval suites, macro accuracy % (chance 50 for the pair suites)', fontsize=8,
-                 loc='left', pad=2)
+        live, sb = w == 'live', su in bench
+        hs += ax.plot(a[:, 0], a[:, 1], ('s' if sb else 'o') + ('--' if live else '-'), color=c,
+                      markersize=2.5 if live else 3.5, linewidth=0.8 if live else 1.0, alpha=0.6 if live else 0.95,
+                      label=su + (' (live)' if live else ''))
+        if not live:
+            ends.append([a[-1, 0], a[-1, 1], f'{a[-1, 1]:.1f} {su}', c])
+    cs = sorted({chance.get(su, 50.0) for su in suites})
+    for ch in cs:                                   # chance: 50 pairs, 25 four-way, 20 entity tracking
+        ax.axhline(ch, color='#9e9e9e', linestyle=':', linewidth=0.8, alpha=0.6)
+    style(ax, 'eval accuracy %', '#4fc3f7')
+    v = np.concatenate([a[:, 1] for a in bl.values()] + [np.array(cs)])
+    ax.set_ylim(v.min() - 2, v.max() + 0.45 * (v.max() - v.min() + 4))
+    lo, hi = ax.get_ylim()
+    gap = (hi - lo) * 7.5 / (ax.get_window_extent().height * 72 / fig.dpi)   # one 7 pt text line in data units
+    ends.sort(key=lambda e: e[1])
+    ly = -np.inf
+    tr = mtransforms.offset_copy(ax.transData, fig=fig, x=4, units='points')
+    for x, y, t, c in ends:                         # bottom up: each label at least one line above the last
+        ly = max(y, ly + gap)
+        ax.text(x, ly, t, transform=tr, fontsize=7, color=c, va='center', clip_on=False)
+    ax.legend(handles=hs, loc="upper left", fontsize=7, framealpha=0.3, ncol=min(6, len(hs)))  # headroom above keeps it off the points
+    ax.set_title('EVAL accuracy %: BabyLM suites (EVALBL macro, circles) and standard benchmarks (EVALSB acc, '
+                 f'squares); dotted: chance {", ".join(f"{x:g}" for x in cs)}', fontsize=8, loc='left', pad=2)
 
 if 'sharp' in axes:
     ax = axes['sharp']
