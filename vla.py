@@ -7714,7 +7714,6 @@ def _sb_load(N):
         opts = [d['option1'], d['option2']]
         return int(d['answer']) - 1, [_bl_cand(d['sentence'][:i] + o + rest, rest) for o in opts], [len(rest)] * 2
 
-    L = '\n'.join
     src = {
         'hellaswag': (('Rowan/hellaswag',), 'validation', lambda d: mc(
             _sb_hellaswag_pre(d['activity_label'] + ': ' + d['ctx_a'] + ' ' + d['ctx_b'].capitalize()),
@@ -7726,10 +7725,11 @@ def _sb_load(N):
         'piqa': (('baber/piqa',), 'validation', lambda d: mc(
             f'Question: {d["goal"]}\nAnswer:', [d['sol1'], d['sol2']], int(d['label']))),
         'winogrande': (('allenai/winogrande', 'winogrande_xl'), 'validation', wino),
+        # MMLU in the cloze form (the answer text scored, as ARC): the lettered form (" A".." D") only measures a
+        # small model's favourite letter (it read a constant 24.4 % at every step)
         'mmlu': (('cais/mmlu', 'all'), 'test', lambda d: mc(
-            f'The following are multiple choice questions (with answers) about {d["subject"].replace("_", " ")}.'
-            f'\n\n{d["question"].strip()}\n' + L(f'{k}. {c}' for k, c in zip('ABCD', d['choices'])) + '\nAnswer:',
-            list('ABCD'), int(d['answer']))),
+            f'The following are questions (with answers) about {d["subject"].replace("_", " ")}.'
+            f'\n\nQuestion: {d["question"].strip()}\nAnswer:', [str(c) for c in d['choices']], int(d['answer']))),
     }
     for name, (ds, split, fmt) in src.items():
         try:
