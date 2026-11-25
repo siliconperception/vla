@@ -536,11 +536,8 @@ if 'optimizer' in axes:
         t = twin(ax, CONTROL)
         hs += t.plot(step, cols['lr'], '-', color=CONTROL, linewidth=1.0, label='lr')
         lp = cols['lr'][np.isfinite(cols['lr']) & (cols['lr'] > 0)]
-        if lp.size:                     # log: a warmup from 0 and the controller's moves span decades
-            hi = lp.max()
-            t.set_yscale('log')
-            t.set_ylim(max(lp.min(), hi / 1e3) / 1.3, hi * 1.3)   # at most 3 decades, so the steady state reads
-            _logticks(t)
+        if lp.size:                     # linear from 0, so the lr reads as a fraction of its peak
+            t.set_ylim(0, lp.max() * 1.1)
         t.set_ylabel('lr', fontsize=9)
         t.yaxis.set_major_formatter(ticker.FormatStrFormatter('%g'))
     if 'mom' in cols:
