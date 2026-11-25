@@ -23,7 +23,7 @@
 # Panels (each drawn only when the log has its data):
 #   restarts   a lane of labels: the arguments each restart changed (ARGS lines)
 #   loss       training loss (dots + rolling mean), EVAL clean / median, EVALW cold / warm;
-#              best and last EVAL annotated
+#              best EVAL starred and listed below the legend, last EVAL annotated
 #   distance   EVALB loss by position in the document: near on the left axis, the rest right
 #   optimizer  grad (left), lr and mom (right, two axes)
 #   state      dff_std and dff_mean (left, one shared scale), dff_max (right)
@@ -473,7 +473,7 @@ if 'loss' in axes:
             ax.plot(a[:, 0], a[:, 2], ':', color=EV_COLORS[i % 5], linewidth=0.8, alpha=0.7,
                     label=f'EVALW {k} warm')
             vals += list(a[:, 1]) + list(a[:, 2])
-    n_best = 0                                      # best-EVAL labels drawn so far (stacked above the stars)
+    bests = []                                      # best-EVAL labels, listed below the legend
     for i, (k, a) in enumerate(sorted(ev.items())):
         if not a.size:
             continue
@@ -484,11 +484,7 @@ if 'loss' in axes:
         b = int(np.argmin(a[:, 1]))
         ax.plot(a[b, 0], a[b, 1], '*', color='#ffeb3b', markersize=11, zorder=5)
         tag = k.split('~', 1)[1] if '~' in k else 'live'
-        ax.annotate(f'best {tag} {a[b, 1]:.4f} @ {_fmt_step(a[b, 0])}', (a[b, 0], a[b, 1]),
-                    textcoords='offset points', xytext=(0, 22 + 14 * n_best), va='bottom',
-                    ha='right' if a[b, 0] > 0.85 * np.nanmax(step) else 'center',   # (kept inside the frame)
-                    fontsize=8, color='#ffeb3b', arrowprops=dict(arrowstyle='-', color='#ffeb3b', alpha=0.5))
-        n_best += 1                                 # stack the next series' label above this one
+        bests.append(f'best {tag} {a[b, 1]:.4f} @ {_fmt_step(a[b, 0])}')
         if b != a.shape[0] - 1:
             ax.annotate(f'{a[-1, 1]:.4f}', (a[-1, 0], a[-1, 1]), textcoords='offset points',
                         xytext=(4, 6), fontsize=8, color=c)
@@ -498,6 +494,13 @@ if 'loss' in axes:
         ax.set_ylim(lo - pad, hi + pad)
     style(ax, 'loss (nats/token)')
     legend(ax)
+    if bests:                                       # directly below the legend (upper right), right-aligned with it
+        lg = ax.get_legend()
+        bb = (lg.get_window_extent(fig.canvas.get_renderer()).transformed(ax.transAxes.inverted())
+              if lg else None)
+        x, y = (bb.x1, bb.y0) if bb is not None else (0.995, 0.99)
+        ax.text(x, y - 0.01, '\n'.join(bests), transform=ax.transAxes, ha='right', va='top', fontsize=8,
+                color='#ffeb3b', linespacing=1.4)
 
 # distance (EVALB) ---------------------------------------------------------------------------
 if 'distance' in axes:
