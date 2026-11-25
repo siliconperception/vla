@@ -682,6 +682,14 @@ if 'other' in axes:
         rx, ry = roll(step, cols[k], args.smooth)
         hs += a_.plot(rx, ry, '-', color=c, linewidth=1.0, alpha=0.8, label=lab)
     style(ax, 'other STEP columns')
+    # a little room above, more below, so the lower-right legend sits under the data on both axes
+    for a_, ks in ((ax, [k for k in _other if not (big and mags[k] < big / 20)]),
+                   (t, [k for k in _other if big and mags[k] < big / 20])):
+        v = np.concatenate([cols[k][np.isfinite(cols[k])] for k in ks]) if a_ is not None and ks else np.array([])
+        if v.size:
+            lo, hi = float(v.min()), float(v.max())
+            r = (hi - lo) or abs(hi) or 1.0
+            a_.set_ylim(lo - 0.35 * r, hi + 0.08 * r)
     legend(ax, hs, 'lower right')
 
 # DW: weight movement per group ----------------------------------------------------------------
