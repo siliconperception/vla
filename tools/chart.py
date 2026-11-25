@@ -70,6 +70,8 @@ parser.add_argument('--no-restarts', dest='restarts', default=True, action='stor
 parser.add_argument('--all_restarts', default=False, action='store_true',
                     help='mark every restart; by default only those that changed a training argument (not a '
                          'plain resume, nor one that changed only evals, generation or logging)')
+parser.add_argument('--constants', default=False, action='store_true',
+                    help='draw STEP columns that are constant over the plotted range (default: not drawn, value in the header)')
 parser.add_argument('--view', default='default', choices=['default', 'all'],
                     help='default: restarts, loss, grad/lr, tau (other STEP columns), EVALBL and SHARP; all: every panel')
 parser.add_argument('--save', default=None, help='write the chart to this file instead of showing it')
@@ -344,6 +346,12 @@ keep = (step >= x0) & (step <= x1)
 step = step[keep]
 cols = {k: v[keep] for k, v in cols.items()}
 cols = {k: v for k, v in cols.items() if np.isfinite(v).any()}
+# a column constant over the whole range (momentum 0.9 throughout, say) is not drawn; its value goes in the header
+const = {k: v[np.isfinite(v)][-1] for k, v in cols.items()
+         if not args.constants and k != 'loss' and np.ptp(v[np.isfinite(v)]) == 0}
+cols = {k: v for k, v in cols.items() if k not in const}
+if const:
+    print('constant, not drawn: ' + ', '.join(f'{k} {v:g}' for k, v in const.items()) + ' (--constants draws them)')
 walls = d['wall'][keep]
 
 
@@ -829,6 +837,8 @@ if sh.size:
 for k in ('lr', 'mom'):
     if k in cols:
         facts.append(f'{k} {cols[k][np.isfinite(cols[k])][-1]:g}')
+    elif k in const:
+        facts.append(f'{k} {const[k]:g} (constant)')
 fig.suptitle(head + '\n' + '   ·   '.join(facts), fontsize=10, x=0.01, ha='left', y=0.995)
 fig.subplots_adjust(left=0.055, right=0.88, top=1 - 0.75 / fig.get_figheight(),
                     bottom=0.45 / fig.get_figheight())
