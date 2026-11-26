@@ -769,6 +769,7 @@ if 'sharp' in axes:
     hs += ax.step(s, lim, ':', where='post', color='#9e9e9e', linewidth=1.1, label='limit')
     t = twin(ax, '#ff8a65')
     hs += t.plot(s, lam, '.:', color='#ff8a65', markersize=3, linewidth=0.9, alpha=0.7, label='lam (right)')
+    hs += t.plot(s, inv, '-', color='#ce93d8', linewidth=1.1, alpha=0.85, label='2/lr (right)')  # lam's SGD edge
     # log scales: the steady state sits near the target, while warmup and restarts span decades
     pos = lambda x: x[np.isfinite(x) & (x > 0)]
     v = np.r_[pos(el), pos(lim), pos(tg)]
@@ -776,15 +777,16 @@ if 'sharp' in axes:
         ax.set_yscale('log')
         ax.set_ylim(v.min() / 1.3, v.max() * 2.2)      # headroom for the legend
         _logticks(ax)
-    if pos(lam).size:
+    w = np.r_[pos(lam), pos(inv)]
+    if w.size:
         t.set_yscale('log')
-        t.set_ylim(pos(lam).min() / 1.3, pos(lam).max() * 2.2)
+        t.set_ylim(w.min() / 1.3, w.max() * 2.2)
         _logticks(t)
     t.set_ylabel('lam  top eigenvalue', fontsize=9)
     style(ax, 'eta*lam', 'w')
     ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=len(hs))
     ax.set_title('SHARP: eta*lam (log) with its running median, against the target and the limit (left); '
-                 'one-window Hessian top eigenvalue lam (dotted, log, right)', fontsize=8, loc='left', pad=2)
+                 'one-window Hessian top eigenvalue lam (dotted) and 2/lr, its momentum-0 SGD edge (log, right)', fontsize=8, loc='left', pad=2)
 
 # restarts -----------------------------------------------------------------------------------
 for s, _ in restarts:
