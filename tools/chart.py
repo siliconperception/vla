@@ -25,7 +25,7 @@
 #   loss       training loss (dots + rolling mean), EVAL clean / median, EVALW cold / warm;
 #              best EVAL starred and listed below the legend, last EVAL annotated
 #   distance   EVALB loss by position in the document: near on the left axis, the rest right
-#   optimizer  grad (left), lr and mom (right, two axes)
+#   optimizer  grad (left), lr (right; the momentum is in the header)
 #   state      dff_std and dff_mean (left, one shared scale), dff_max (right)
 #   generation GENSCORE min_p (left), GENSCORE / EVALG fluency % (right)
 #   eval diag  EVALW warm penalty (left), EVAL runaway % and GENSCORE rep1 % (right)
@@ -38,6 +38,7 @@
 #              with a dotted line at each task's chance (20, 25, 50)
 # --view default draws restarts, loss, optimizer, other, babylm and sharp; --view all draws every panel.
 # A dotted vertical line marks every restart (STARTUP) that changed the training on every panel (--all_restarts: all).
+# Under the step axis: the training time (wall clock between STEP lines, stops and restarts left out).
 
 import argparse
 import datetime
@@ -420,7 +421,7 @@ HEIGHT = dict(restarts=2.1, loss=3.6, distance=2.2, optimizer=2.2, state=2.0, ge
               other=2.0, dw=2.6, babylm=3.0, sharp=2.4)
 
 plt.style.use('dark_background')
-fig = plt.figure(figsize=(15, 1.2 + sum(HEIGHT[p] for p in panels)))
+fig = plt.figure(figsize=(15, 1.8 + sum(HEIGHT[p] for p in panels)))     # (0.6 in of it: the training-time axis)
 gsp = fig.add_gridspec(len(panels), 1, height_ratios=[HEIGHT[p] for p in panels], hspace=0.08)
 axes = {}
 for i, p in enumerate(panels):
@@ -556,12 +557,6 @@ if 'optimizer' in axes:
             _logticks(t)
         t.set_ylabel('lr', fontsize=9)
         t.yaxis.set_major_formatter(ticker.FormatStrFormatter('%g'))
-    if 'mom' in cols:
-        t = twin(ax, '#ff8a65', offset=0.06 if 'lr' in cols else 0.0)
-        hs += t.plot(step, cols['mom'], '-', color='#ff8a65', linewidth=1.2, alpha=0.8,
-                     label='mom')
-        t.set_ylim(0, max(1.0, np.nanmax(cols['mom']) * 1.05))
-        t.set_ylabel('momentum', fontsize=9)
     legend(ax, hs, 'lower right')
 
 # state --------------------------------------------------------------------------------------
@@ -816,6 +811,43 @@ for p in panels:
     if p != last:
         axes[p].tick_params(labelbottom=False)
 axes[last].set_xlabel('step')
+
+
+def _training_hours():
+    """Hours of training by step: the wall clock between STEP lines, gaps over 10 minutes (a stopped run,
+    its restart) left out. (steps, hours), both increasing, or None."""
+    try:
+        tw = np.array([datetime.datetime.strptime(w, '%Y-%m-%d %H:%M:%S.%f').timestamp() if w else np.nan
+                       for w in d['wall']])
+    except ValueError:
+        return None
+    s_, ok = d['step'], np.isfinite(tw)
+    s_, tw = s_[ok], tw[ok]
+    if s_.size < 2:
+        return None
+    dt = np.diff(tw)
+    h = np.concatenate([[0.0], np.cumsum(np.where((dt > 0) & (dt < 600), dt, 0.0))]) / 3600
+    keep_ = np.concatenate([[True], np.diff(s_) > 0])      # strictly increasing steps for the interpolation
+    return np.maximum.accumulate(s_[keep_]), np.maximum.accumulate(h[keep_])
+
+
+_th = _training_hours()
+_extra_bottom = 0.0
+if _th is not None and _th[1][-1] > 0:
+    _s, _h = _th
+    _sx = np.concatenate([[-1e18], _s, [1e18]])            # flat beyond the log, so the inverse stays defined
+    _hx = np.concatenate([[_h[0] - 1e-9], _h, [_h[-1] + 1e-9]])
+    # under the step axis of the bottom panel: 0.55 in below its frame (the step ticks and label sit between)
+    top = axes[last].secondary_xaxis(-0.55 / HEIGHT[last], functions=(lambda x: np.interp(x, _sx, _hx),
+                                                                     lambda y: np.interp(y, _hx, _sx)))
+    H = float(np.interp(x1, _s, _h)) - float(np.interp(x0, _s, _h))
+    unit = next(u for u in (1, 2, 3, 6, 12, 24, 48, 72, 168, 336, 720, 1e9) if H / u <= 10)
+    top.xaxis.set_major_locator(ticker.MultipleLocator(unit))
+    top.xaxis.set_major_formatter(ticker.FuncFormatter(
+        lambda y, _: f'{y / 24:g}d' if unit >= 24 else (f'{y:g}h' if y < 24 else f'{int(y // 24)}d {y % 24:g}h')))
+    top.tick_params(axis='x', labelsize=8, colors='#bdbdbd')
+    top.set_xlabel('training time (wall clock, stops left out)', fontsize=9, color='#bdbdbd', labelpad=2)
+    _extra_bottom = 0.6
 axes[last].xaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: _fmt_step(v)))
 axes[panels[0]].set_xlim(x0, x1 + 0.01 * (x1 - x0))
 
@@ -852,7 +884,7 @@ for k in ('lr', 'mom'):
         facts.append(f'{k} {const[k]:g} (constant)')
 fig.suptitle(head + '\n' + '   ·   '.join(facts), fontsize=10, x=0.01, ha='left', y=0.995)
 fig.subplots_adjust(left=0.055, right=0.88, top=1 - 0.75 / fig.get_figheight(),
-                    bottom=0.45 / fig.get_figheight())
+                    bottom=(0.45 + _extra_bottom) / fig.get_figheight())
 
 if args.save:
     fig.savefig(args.save, dpi=args.dpi, facecolor=fig.get_facecolor())
