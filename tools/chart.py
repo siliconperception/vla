@@ -540,9 +540,12 @@ if 'optimizer' in axes:
         rx, ry = roll(step, cols['grad'], args.smooth)
         hs += ax.plot(rx, ry, '-', color='y', linewidth=1.0, alpha=0.8, label='grad')
         top = ylim_top(cols['grad'], 'grad')
-        if top:
-            ax.set_ylim(0, top)
+        if top:                         # room below the curve (35 % of its span), so the lower-right legend is clear
+            g = cols['grad'][np.isfinite(cols['grad'])]
+            lo = float(np.percentile(g, 1))
+            ax.set_ylim(min(0.0, lo - 0.35 * (top - lo)), top)
     style(ax, 'grad norm', 'y')
+    ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda y, _: f'{y:g}' if y >= 0 else ''))  # no ticks <0
     if 'lr' in cols:
         t = twin(ax, CONTROL)
         hs += t.plot(step, cols['lr'], '-', color=CONTROL, linewidth=1.0, label='lr')
