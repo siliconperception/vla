@@ -5237,6 +5237,10 @@ def _model_graph(model):
                      op=r['op'] + {'attn.k': age,
                                    'attn.entry': ' of (token grid), linout',
                                    }.get(r['name'], ''))
+        if r['name'] == 'text_dec.lmhead' and model.text_dec.proj is None:     # --dec_pool: no module to list
+            C = model.text_dec.lmhead.in_features
+            out.append(dict(name='text_dec (grid average)', op=f'mean over the {S}x{S} grid (--dec_pool, no weights; '
+                            '<NUL> logit masked off)', inp=f'{C}x{S}x{S}', out=f'{C}', tr=0, fr=0))
         out.append(r)
         if model.cd is not None and model.grid_c1 is not None and r['name'] == f'grid_c1.{len(model.grid_c1) - 3}':
             out.append(dict(name='reshape, cd_G, cd_P', op=f'{G} -> {S}x{S} row-major, scale + shift per position',
