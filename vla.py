@@ -518,6 +518,10 @@ parser.add_argument('--dec_width',  default=256,  type=int, help='text decoder t
 parser.add_argument('--dec_relu', default=False, action=argparse.BooleanOptionalAction,
                     help='text decoder: a ReLU after each tree conv (all but the last conv, the projection '
                          'to the embedding width)')
+parser.add_argument('--dec_pool', default=False, action=argparse.BooleanOptionalAction,
+                    help='text decoder: no tree and no projection, the layer output averaged over the grid goes '
+                         'straight to the frozen lm_head (no trainable weights: the <NUL> logit is masked off too; needs --n_hidden = the embedding '
+                         'width; --dec_tree_kernels, --dec_width, --dec_relu are then unused)')
 parser.add_argument('--dec_bn', default=False, action=argparse.BooleanOptionalAction,
                     help='--dec_relu: a BatchNorm (no affine, --bn_momentum) before each of the decoder\'s ReLUs')
 parser.add_argument('--bn_frozen', action='store_true',
@@ -871,6 +875,10 @@ parser.add_argument('--sharp_fd', default='central', choices=['forward', 'centra
 parser.add_argument('--sharp_warmup', default=0, type=int,
                     help='--schedule sharp: the lr ramps linearly from 0 to --lr_max over this many steps, '
                          'probes reporting without steering; the controller takes over from --lr_max after')
+parser.add_argument('--sharp_auto', default=False, action=argparse.BooleanOptionalAction,
+                    help='--sharp_warmup: the ramp peak is --sharp_target (x limit / 2) / lam, lam measured by a '
+                         'probe on the initial weights (the lr is 0 for the first window, so the probe sees step '
+                         '0); --lr_max is then only the base the groups\' lrs are scaled from')
 parser.add_argument('--sharp_hold', default=False, action=argparse.BooleanOptionalAction,
                     help='--sharp_warmup: hold the lr constant at --lr_max over those steps instead of the ramp '
                          'from 0 (probes still report without steering)')
@@ -1181,7 +1189,7 @@ _ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer'
               'layers', 'write_gate', 'convdelta', 'cd_heads', 'cd_dim', 'cd_taps', 'lm', 'grid_hist', 'grid_spiral', 'grid_rings',
               'cd_convs', 'cd_fw', 'cd_fw_kernel', 'cd_fw_dk', 'cd_neg', 'cd_band', 'cd_gamma', 'cd_stem', 'cd_delta_first', 'grid_conv1d', 'cd_recur',
               'cd_no_res', 'cd_no_cat', 'cd_no_gp', 'cd_mem_res', 'cd_mix_out', 'cd_mix_ch', 'cd_no_bn', 'cd_tau',
-              'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil', 'cd_act', 'cd_tau_cap')
+              'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil', 'cd_act', 'cd_tau_cap', 'dec_pool')
 # architecture switches that can be loaded onto a trained model: when given on the command line,
 # the given value wins over the checkpoint's
 _ARCH_SWITCHES = ('cd_neg', 'cd_band', 'cd_gamma', 'cd_taps', 'grid_hist', 'grid_spiral', 'convdelta', 'cd_tau',
@@ -2524,14 +2532,20 @@ class TextDecoder(nn.Module):
     average-pooled, and the borrowed (frozen) lm_head produces the logits. --dec_relu: a ReLU
     after each tree conv (not after the projection), --dec_bn: a BatchNorm before each ReLU."""
 
-    def __init__(self, c_in, S, kernels, width, lmhead, nul_id=None, relu=False, bn=False, bn_momentum=0.1):
+    def __init__(self, c_in, S, kernels, width, lmhead, nul_id=None, relu=False, bn=False, bn_momentum=0.1,
+                 pool=False):
         super().__init__()
+        if pool:                         # --dec_pool: grid average -> lm_head, nothing trained but the <NUL> logit
+            if c_in != lmhead.in_features:
+                raise SystemExit(f'--dec_pool: the layer width {c_in} must equal the embedding width '
+                                 f'{lmhead.in_features}')
+            kernels, relu, bn = [1], False, False
         red = sum(k - 1 for k in kernels)
         if not kernels or min(kernels) < 1 or red > S - 1:
             raise SystemExit(f'--dec_tree_kernels {kernels}: need sum(k-1) <= S-1 = {S - 1}')
         c_out = lmhead.in_features
-        self.proj = _linear_init(nn.Conv2d(width if len(kernels) > 1 else c_in, c_out,
-                                           kernels[-1]))
+        self.proj = None if pool else _linear_init(nn.Conv2d(width if len(kernels) > 1 else c_in, c_out,
+                                                             kernels[-1]))
         self.tree = nn.ModuleList(_linear_init(nn.Conv2d(c_in if i == 0 else width, width, k))
                                   for i, k in enumerate(kernels[:-1]))
         self.pool = nn.AvgPool2d(S - red) if S - red > 1 else nn.Identity()
@@ -2546,8 +2560,10 @@ class TextDecoder(nn.Module):
         # --clock_hz: <NUL> is the first embedding row the tokenizer never uses. Those rows of
         # the frozen lm_head were never trained, so its logit gets its own trainable head and
         # the other unused rows are masked off.
+        # --dec_pool: no <NUL> head either; <NUL> is masked off with the other unused rows (never predicted)
         self.nul_id = nul_id
-        if nul_id is not None:
+        self.nul = None
+        if nul_id is not None and not pool:
             self.nul = nn.Linear(lmhead.in_features, 1)
             nn.init.zeros_(self.nul.weight)
             nn.init.zeros_(self.nul.bias)
@@ -2559,9 +2575,12 @@ class TextDecoder(nn.Module):
                 if self.norms is not None:
                     x = self.norms[i](x)
                 x = self.acts[i](x)
-        h = self.pool(self.proj(x)).squeeze(-1).squeeze(-1)
+        h = (x.mean((2, 3)) if self.proj is None else self.pool(self.proj(x)).squeeze(-1).squeeze(-1))
         logits = self.lmhead(h)
-        if self.nul_id is not None:
+        if self.nul_id is not None and self.nul is None:          # --dec_pool
+            k = self.nul_id
+            logits = torch.cat([logits[:, :k], logits.new_full((logits.shape[0], logits.shape[1] - k), -1e4)], dim=1)
+        elif self.nul_id is not None:
             k = self.nul_id
             logits = torch.cat([logits[:, :k], self.nul(h).to(logits.dtype),
                                 logits.new_full((logits.shape[0], logits.shape[1] - k - 1), -1e4)],
@@ -3173,7 +3192,7 @@ class VLAModel(nn.Module, _HubMixin):
 
     def __init__(self, S=8, n_hidden=512, c_context=384, depth=8, kernel=3,
                  tokenizer='pythia31m', windows=(256, 64, 16, 4, 1), read_norm=1.0,
-                 dec_kernels=(3, 3, 3), dec_width=256, dec_relu=False, dec_bn=False, bn_momentum=0.1, init='zero',
+                 dec_kernels=(3, 3, 3), dec_width=256, dec_relu=False, dec_bn=False, dec_pool=False, bn_momentum=0.1, init='zero',
                  image_encoder='none', audio_encoder='none', nul_head=False, streams=1,
                  text_nul=False, surprise=None, linout_kernel=1, learn_win=False,
                  learn_regs=(), lmu=False, attn=0, attn_ch=2, attn_heads=8, attn_dim=64, attn_age=True,
@@ -3220,7 +3239,8 @@ class VLAModel(nn.Module, _HubMixin):
         # streams 3: the text stream never says <NUL> (but --fifo3: text_nul); voice and image do
         self.text_dec = TextDecoder(n_hidden, S, list(dec_kernels), dec_width, lmhead,
                                     nul_id=None if self.streams == 3 and not text_nul
-                                    else self.nul_id, relu=dec_relu, bn=dec_bn, bn_momentum=bn_momentum)
+                                    else self.nul_id, relu=dec_relu, bn=dec_bn, bn_momentum=bn_momentum,
+                                    pool=dec_pool)
         if self.streams == 3:
             self.voc_dec = TextDecoder(n_hidden, S, list(dec_kernels), dec_width, lmhead,
                                        nul_id=self.nul_id)
@@ -4828,7 +4848,7 @@ model = VLAModel(S=args.context, n_hidden=args.n_hidden, c_context=args.c_contex
                  windows=[float(w) for w in str(args.ctx_ema).split(',') if w.strip()],
                  read_norm=args.ctx_read_norm,
                  dec_kernels=[int(k) for k in str(args.dec_tree_kernels).split(',') if k.strip()],
-                 dec_relu=args.dec_relu, dec_bn=args.dec_bn,
+                 dec_relu=args.dec_relu, dec_bn=args.dec_bn, dec_pool=args.dec_pool,
                  dec_width=args.dec_width, bn_momentum=args.bn_momentum, init=args.init,
                  image_encoder=args.image_encoder, audio_encoder=args.audio_encoder,
                  nul_head=not args.inner_voice and (
@@ -8988,11 +9008,12 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
     ps = [p for p in _trainable if p.is_floating_point()]
     grp = {id(p): g for g in optimizer.param_groups for p in g['params']}
     lr0 = optimizer.param_groups[0]['lr']
+    b0 = optimizer.param_groups[0].get('initial_lr', lr0)
     pre, dead = False, [0, 0]
 
     def scale(p):                       # the optimizer's coordinates: x = S^-1 w, so the Hessian there is S H S
         g = grp[id(p)]
-        k = math.sqrt(g['lr'] / lr0)
+        k = math.sqrt(g.get('initial_lr', g['lr']) / b0)   # one schedule factor for all groups (lr may be 0)
         st = optimizer.state.get(p, {})
         if args.optimizer == 'sgd' or 'exp_avg_sq' not in st:
             return torch.full((), k, device=p.device)
@@ -9102,7 +9123,7 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
         del w0, sc
     conv = abs(hist[-1] - hist[-2]) / max(abs(hist[-1]), 1e-30) if len(hist) > 1 else float('nan')
     lim = _sgd_limit()
-    _emit(f'SHARP step {step:10} iters {len(hist)} fb {nfb}{" pre" if pre else ""}{f" dead {dead[0] / dead[1]:.0%}" if dead[1] else ""}{" warm" if warm else ""} | lam {lam:9.4f} | 2/lr {lim / lr0:9.4f} | eta*lam '
+    _emit(f'SHARP step {step:10} iters {len(hist)} fb {nfb}{" pre" if pre else ""}{f" dead {dead[0] / dead[1]:.0%}" if dead[1] else ""}{" warm" if warm else ""} | lam {lam:9.4f} | 2/lr {lim / lr0 if lr0 else float('inf'):9.4f} | eta*lam '
           f'{lr0 * lam:7.4f} limit {lim:.2f} | conv {conv:.1e} | path ' +
           ' '.join(f'{x:.3g}' for x in hist[::max(1, len(hist) // 5)]) + f' | wall {time.time() - t0:.0f}s'
           + top + _sharp_steer(step, lr0, lam))
@@ -9229,6 +9250,8 @@ if args.schedule == 'sharp' and args.sharp_median > 1 and 'el' not in _sharpctl 
                        if int(m.group(1)) <= _start_step and 'not steering' not in m.group(3)][-args.sharp_median:]
 if args.schedule == 'sharp':
     assert args.sharp and args.optimizer in ('sgd', 'adamw'), '--schedule sharp needs --sharp N and sgd or adamw'
+    assert not args.sharp_auto or (args.sharp_warmup > 0 and not args.sharp_hold), \
+        '--sharp_auto needs --sharp_warmup N and --no-sharp_hold'
     print(f'--schedule sharp: {"resumed " if _ckpt_sharpctl else ""}{_sharpctl}', flush=True)
 
 
@@ -9243,10 +9266,16 @@ def _sharp_steer(step, lr, lam):
     """--schedule sharp: after a probe at lr, the lr to move to; the SHARP line's note."""
     if args.schedule != 'sharp' or not (math.isfinite(lam) and lam > 0):
         return ''
-    if step < args.sharp_warmup:
-        return f' | {"held at" if args.sharp_hold else "warmup to"} {args.lr_max:g} to {args.sharp_warmup}, not steering'
-    cur = _sharp_lr(step)
     tgt = args.sharp_target * _sgd_limit() / 2          # --sharp_target is given for plain SGD (limit 2)
+    if args.sharp_auto and 'auto' not in _sharpctl:     # the first probe, on the initial weights: the ramp peak
+        peak = tgt / lam
+        _sharpctl.update(lr_a=peak, lr_b=peak, t0=0, auto=float(lam))
+        return (f' | --sharp_auto: ramp peak {tgt:.4g} / lam = {peak:.4g}, reached at {args.sharp_warmup}, '
+                'not steering')
+    if step < args.sharp_warmup:
+        return (f' | {"held at" if args.sharp_hold else "warmup to"} {_sharpctl["lr_b"]:.4g} to {args.sharp_warmup}, '
+                'not steering')
+    cur = _sharp_lr(step)
     el = _sharpctl.setdefault('el', [])
     el.append(lr * lam)
     del el[:-max(1, args.sharp_median)]
@@ -9267,6 +9296,8 @@ def _lr_factor(step):
     if args.schedule == 'const':
         return 1.0
     if args.schedule == 'sharp':
+        if args.sharp_auto and 'auto' not in _sharpctl:
+            return 0.0                  # --sharp_auto: no step until the first probe has set the ramp peak
         w = 1.0 if args.sharp_warmup <= 0 or args.sharp_hold else min(1.0, max(0, step) / args.sharp_warmup)
         return w * _sharp_lr(step) / args.lr_max
     if args.schedule == 'plateau' and step >= args.lr_period:
