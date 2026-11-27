@@ -1103,7 +1103,7 @@ def draw_v536():
         line([(895 + OX, 790), (895 + OX, 750)], dash=True, color='#757575')
 
     out.append(f'<rect x="1530" y="600" width="360" height="420" rx="8" fill="#fafafa" stroke="#bdbdbd"/>')
-    text(1548, 628, 'training vs the chip', 14, anchor='start', weight='bold')
+    text(1548, 628, 'training vs inference', 14, anchor='start', weight='bold')
     for i, s_ in enumerate((
             *(('Training: the projections and the convs run',
                'on all 256 ticks of a window (32 rows) at once.') if DF else
@@ -1115,7 +1115,7 @@ def draw_v536():
             'exactly. The state carries on between',
             'windows; the gradient stops at a window\'s start.',
             '',
-            'Chip: one tick at a time. Per block it',
+            'Inference: one tick at a time. Per block it',
             'holds S and the 3-tick q, k, v FIFO, and does' if V646 else
             'holds S, and does' if NF or NT else 'holds S and the 3-tick FIFO, and does',
             'the convs, five 1×1 projections and',

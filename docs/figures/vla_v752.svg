@@ -343,7 +343,7 @@
 <text x="895.0" y="826.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">S and the FIFO zeroed</text>
 <path d="M 895,790 L 895,750" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
 <rect x="1530" y="600" width="360" height="420" rx="8" fill="#fafafa" stroke="#bdbdbd"/>
-<text x="1548" y="628" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">training vs the chip</text>
+<text x="1548" y="628" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">training vs inference</text>
 <text x="1548" y="656" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">Training: everything before Δ runs on all</text>
 <text x="1548" y="681" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">256 ticks of a window (16 rows) at once.</text>
 <text x="1548" y="706" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">q, k, v, β, α for the window go to a</text>
@@ -352,7 +352,7 @@
 <text x="1548" y="781" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">exactly. The state carries on between</text>
 <text x="1548" y="806" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">windows; the gradient stops at a window's start.</text>
 <text x="1548" y="831" font-size="12" text-anchor="start" font-weight="normal" fill="#424242"></text>
-<text x="1548" y="856" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">Chip: one tick at a time. Per block it</text>
+<text x="1548" y="856" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">Inference: one tick at a time. Per block it</text>
 <text x="1548" y="881" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">holds S and the 3-tick q, k, v FIFO, and does</text>
 <text x="1548" y="906" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">the convs, five 1×1 projections and</text>
 <text x="1548" y="931" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">81 × 12 small 24×24 updates and reads.</text>
