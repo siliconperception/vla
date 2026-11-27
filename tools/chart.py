@@ -65,7 +65,7 @@ parser.add_argument('--sigma', default=0.0, type=float,
                     help='cap the grad and dff_std panels at the median + N standard deviations '
                          'of the last 1000 samples instead of scaling to the samples drawn')
 parser.add_argument('--smooth', default=20, type=int,
-                    help='rolling-mean window over STEP samples for the training loss line')
+                    help='rolling-mean window over STEP samples (sets the loss panel range; smooths the grad and other STEP lines)')
 parser.add_argument('--no-restarts', dest='restarts', default=True, action='store_false',
                     help='do not mark the restarts')
 parser.add_argument('--all_restarts', default=False, action='store_true',
@@ -472,8 +472,7 @@ if 'loss' in axes:
     if 'loss' in cols:
         y = cols['loss']
         ax.plot(step, y, '.', color='w', markersize=1, alpha=0.3, label='train loss')
-        rx, ry = roll(step, y, args.smooth)
-        ax.plot(rx, ry, '-', color='w', linewidth=1.0, alpha=0.8, label=f'train ({args.smooth})')
+        rx, ry = roll(step, y, args.smooth)    # not drawn (the evals are the curves to read); it sets the y range
         vals += list(ry)
     for i, (k, a) in enumerate(sorted(evw.items())):
         if a.size:
