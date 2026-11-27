@@ -50,12 +50,15 @@ v736: v646 with 12 heads of 24 per position (--cd_heads 12 --cd_dim 24), learned
 1x1 read-out starting small (--cd_out_init 0.1), trained on FineWeb by SGD with Nesterov momentum 0.9 and the
 lr steered by the sharpness (--schedule sharp).
 v739: v736's model trained by plain SGD (no momentum), the lr ramped 0 -> 0.5 over 250K steps, then steered by the
-sharpness; drawn as v736 with the training caption changed."""
+sharpness; drawn as v736 with the training caption changed.
+v752: v739 with no text decoder weights (--dec_pool: the last block's output averaged over the 9x9 grid goes
+straight to the frozen lm_head; the <NUL> logit masked off), the lr ramped to 2 / lam0 (--sharp_auto, lam0 the
+sharpness of the initial weights) over 50K steps, then steered by the sharpness."""
 import argparse
 import re
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739'))
+ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752'))
 ap.add_argument('--out', default=None)
 a = ap.parse_args()
 NAME = a.model                            # the title and file name
@@ -63,6 +66,9 @@ if a.model == 'v541':
     a.model = 'v540'                      # same model as v540
 if a.model in ('v594', 'v597'):
     a.model = 'v592'                      # same model as v592
+V752 = a.model == 'v752'                  # v739 with the grid average as the decoder, lr peak 2 / lam0
+if V752:
+    a.model = 'v739'
 V739 = a.model == 'v739'                  # v736's model, plain SGD (lr ramp, then the sharpness controller)
 if V739:
     a.model = 'v736'
@@ -866,8 +872,11 @@ def draw_v536():
     xx = DX
     labs = ('3×3 9→7 · ReLU', '3×3 7→5 · ReLU', '3×3 5→3 · ReLU', '3×3 3→1') if V646 else ('3×3 7→5', '3×3 5→3', '3×3 3→1')
     dst, bw_ = (38, 28) if V646 else (50, 32)
+    if V752:                                               # --dec_pool: one weightless average, same footprint
+        labs, dst, bw_ = ('mean over 9×9 → 256 (no weights)',), 152, 134
     for j, lab in enumerate(labs):
-        box(xx, CY - 50 if V646 else CY - 34, bw_, 100 if V646 else 68, COL['dec'], [lab], size=10, vertical=True)
+        box(xx, CY - 50 if V646 else CY - 34, bw_, 100 if V646 else 68, COL['dec'],
+            ['mean over 9×9 → 256', 'no weights'] if V752 else [lab], size=10 if not V752 else 11, vertical=not V752)
         if j < len(labs) - 1:
             line([(xx + bw_, CY), (xx + dst, CY)])
         xx += dst
@@ -1175,6 +1184,15 @@ def draw_v536():
         if V739:
             out[:] = [o.replace('SGD, Nesterov momentum 0.9, lr steered by the sharpness',
                                 'SGD, lr ramped then steered by the sharpness') for o in out]
+    if V752:                              # no decoder weights, <NUL> masked, the ramp peak from the sharpness
+        out[:] = [o.replace('SGD, lr ramped then steered by the sharpness',
+                            'SGD, lr ramped to 2/λ₀ then steered by the sharpness')
+                  .replace('25.88M trainable', '23.52M trainable')
+                  .replace('decoder convs 3×3, 9→7→5→3→1, ReLU after all but the last',
+                           'text decoder: the mean over the 9×9 grid, no weights')
+                  .replace('sample (+ &lt;NUL&gt;)', 'sample').replace('sample (+ <NUL>)', 'sample')
+                  .replace('softmax + sample (+ &lt;NUL&gt; logit)', 'softmax + sample')
+                  .replace('softmax + sample (+ <NUL> logit)', 'softmax + sample') for o in out]
     open(a.out or f'docs/figures/vla_{NAME}.svg', 'w').write('\n'.join(out))
 
 
