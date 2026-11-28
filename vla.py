@@ -878,7 +878,9 @@ parser.add_argument('--sharp_warmup', default=0, type=int,
 parser.add_argument('--sharp_auto', default=False, action=argparse.BooleanOptionalAction,
                     help='--sharp_warmup: the ramp peak is --sharp_target (x limit / 2) / lam, lam measured by a '
                          'probe on the initial weights (the lr is 0 for the first window, so the probe sees step '
-                         '0); --lr_max is then only the base the groups\' lrs are scaled from')
+                         '0); --lr_max is then only the base the groups\' lrs are scaled from. With --sharp_hold: the '
+                         'lr is held at --lr_max over --sharp_warmup, then the first probe after it sets the lr to '
+                         '--sharp_target (x limit / 2) / lam at once (--sharp_gain 0 then holds it there)')
 parser.add_argument('--sharp_hold', default=False, action=argparse.BooleanOptionalAction,
                     help='--sharp_warmup: hold the lr constant at --lr_max over those steps instead of the ramp '
                          'from 0 (probes still report without steering)')
@@ -9258,8 +9260,7 @@ if args.schedule == 'sharp' and args.sharp_median > 1 and 'el' not in _sharpctl 
                        if int(m.group(1)) <= _start_step and 'not steering' not in m.group(3)][-args.sharp_median:]
 if args.schedule == 'sharp':
     assert args.sharp and args.optimizer in ('sgd', 'adamw'), '--schedule sharp needs --sharp N and sgd or adamw'
-    assert not args.sharp_auto or (args.sharp_warmup > 0 and not args.sharp_hold), \
-        '--sharp_auto needs --sharp_warmup N and --no-sharp_hold'
+    assert not args.sharp_auto or args.sharp_warmup > 0, '--sharp_auto needs --sharp_warmup N'
     print(f'--schedule sharp: {"resumed " if _ckpt_sharpctl else ""}{_sharpctl}', flush=True)
 
 
@@ -9275,7 +9276,11 @@ def _sharp_steer(step, lr, lam):
     if args.schedule != 'sharp' or not (math.isfinite(lam) and lam > 0):
         return ''
     tgt = args.sharp_target * _sgd_limit() / 2          # --sharp_target is given for plain SGD (limit 2)
-    if args.sharp_auto and 'auto' not in _sharpctl:     # the first probe, on the initial weights: the ramp peak
+    if args.sharp_auto and args.sharp_hold and 'auto' not in _sharpctl and step >= args.sharp_warmup:
+        new = tgt / lam                                 # the first probe after the held warmup: the lr from here
+        _sharpctl.update(lr_a=new, lr_b=new, t0=int(step), auto=float(lam))
+        return f' | --sharp_auto: lr {lr:.4g} -> {tgt:.4g} / lam = {new:.4g} from here'
+    if args.sharp_auto and not args.sharp_hold and 'auto' not in _sharpctl:   # on the initial weights: the ramp peak
         peak = tgt / lam
         _sharpctl.update(lr_a=peak, lr_b=peak, t0=0, auto=float(lam))
         return (f' | --sharp_auto: ramp peak {tgt:.4g} / lam = {peak:.4g}, reached at {args.sharp_warmup}, '
@@ -9304,7 +9309,7 @@ def _lr_factor(step):
     if args.schedule == 'const':
         return 1.0
     if args.schedule == 'sharp':
-        if args.sharp_auto and 'auto' not in _sharpctl:
+        if args.sharp_auto and not args.sharp_hold and 'auto' not in _sharpctl:
             return 0.0                  # --sharp_auto: no step until the first probe has set the ramp peak
         w = 1.0 if args.sharp_warmup <= 0 or args.sharp_hold else min(1.0, max(0, step) / args.sharp_warmup)
         return w * _sharp_lr(step) / args.lr_max
