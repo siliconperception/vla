@@ -4065,9 +4065,13 @@ def _shard_files(hf, cfg, n):
     from huggingface_hub import HfApi
     exts = ('.parquet', '.jsonl.zst', '.json.zst', '.jsonl.gz', '.json.gz', '.jsonl')
     sib = [s.rfilename for s in HfApi().repo_info(hf, repo_type='dataset').siblings]
-    par = sorted(f for f in sib if f.endswith(exts) and 'train' in f)
-    if cfg:
-        par = [f for f in par if f'/{cfg}/' in f or f.startswith(f'{cfg}/')]
+    par = sorted(f for f in sib if f.endswith(exts))
+    if cfg:                             # fineweb(-edu) config sample-10BT lives under sample/10BT/
+        d = {cfg, cfg.replace('-', '/', 1)}
+        par = [f for f in par if any(f'/{x}/' in f or f.startswith(f'{x}/') for x in d)]
+    par = [f for f in par if 'train' in f] or (par if cfg else [])    # a config's files need not say train
+    if n and not par:
+        raise SystemExit(f'{hf} {cfg}: --shards {n} matched no parquet files in the repo')
     return par[:n]
 
 
