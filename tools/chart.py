@@ -36,7 +36,7 @@
 #   babylm     eval accuracy %: EVALBL macro per BabyLM suite (blimp, supplement, ewok, entity; circles, ema solid,
 #              live dashed) and EVALSB acc per standard benchmark (hellaswag, arc, piqa, winogrande, mmlu; squares),
 #              with a dotted line at each task's chance (20, 25, 50)
-#   sharp      SHARP eta*lam (the sharpness in units of the lr) against the optimizer's stability limit
+#   sharp      SHARP lam: the raw top Hessian eigenvalue of one training window's loss (the sharpness)
 # --view default draws restarts, loss, optimizer, other, babylm and sharp; --view all draws every panel.
 # A dotted vertical line marks every restart (STARTUP) that changed the training on every panel (--all_restarts: all).
 # Under the step axis: the training time (wall clock between STEP lines, stops and restarts left out).
@@ -757,18 +757,17 @@ if 'babylm' in axes:                            # EVALBL: macro accuracy per sui
     ax.set_title('EVAL accuracy %: BabyLM suites (EVALBL macro, circles) and standard benchmarks (EVALSB acc, '
                  f'squares); dotted: chance {", ".join(f"{x:g}" for x in cs)}', fontsize=8, loc='left', pad=2)
 
-if 'sharp' in axes:                             # eta*lam against the stability limit (2 for momentum-0 SGD)
+if 'sharp' in axes:                             # the raw probe: the sharpness lam
     ax = axes['sharp']
-    s, lam, inv, el, lim, _, lr_to, tg = sh.T
-    hs = ax.plot(s, el, '.-', color='w', markersize=4, linewidth=0.9, alpha=0.8, label='eta*lam')
-    hs += ax.step(s, lim, ':', where='post', color='#9e9e9e', linewidth=1.2, label='limit')
-    v = np.r_[el[np.isfinite(el)], lim[np.isfinite(lim)]]
+    s, lam = sh[:, 0], sh[:, 1]
+    hs = ax.plot(s, lam, '.-', color='#ff8a65', markersize=4, linewidth=0.9, alpha=0.85, label='lam')
+    v = lam[np.isfinite(lam)]
     if v.size:
         ax.set_ylim(0, v.max() * 1.25)          # headroom for the legend
-    style(ax, 'eta*lam', 'w')
-    ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=len(hs))
-    ax.set_title('SHARP: eta*lam, the one-window Hessian top eigenvalue lam times the lr, against the '
-                 'stability limit (dotted; 2 for momentum-0 SGD)', fontsize=8, loc='left', pad=2)
+    style(ax, 'lam', '#ff8a65')
+    ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3)
+    ax.set_title('SHARP: lam, the top Hessian eigenvalue of one training window\'s loss (the sharpness; '
+                 'in units of the base lr)', fontsize=8, loc='left', pad=2)
 
 # restarts -----------------------------------------------------------------------------------
 for s, _ in restarts:
