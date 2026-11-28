@@ -36,7 +36,7 @@
 #   babylm     eval accuracy %: EVALBL macro per BabyLM suite (blimp, supplement, ewok, entity; circles, ema solid,
 #              live dashed) and EVALSB acc per standard benchmark (hellaswag, arc, piqa, winogrande, mmlu; squares),
 #              with a dotted line at each task's chance (20, 25, 50)
-#   sharp      SHARP lam: the raw top Hessian eigenvalue of one training window's loss (the sharpness)
+#   sharp      SHARP lam: the raw top Hessian eigenvalue of one training window's loss (the sharpness), and 2/lr
 # --view default draws restarts, loss, optimizer, other, babylm and sharp; --view all draws every panel.
 # A dotted vertical line marks every restart (STARTUP) that changed the training on every panel (--all_restarts: all).
 # Under the step axis: the training time (wall clock between STEP lines, stops and restarts left out).
@@ -761,13 +761,19 @@ if 'sharp' in axes:                             # the raw probe: the sharpness l
     ax = axes['sharp']
     s, lam = sh[:, 0], sh[:, 1]
     hs = ax.plot(s, lam, '.-', color='#ff8a65', markersize=4, linewidth=0.9, alpha=0.85, label='lam')
-    v = lam[np.isfinite(lam)]
-    if v.size:
-        ax.set_ylim(0, v.max() * 1.25)          # headroom for the legend
+    v = list(lam[np.isfinite(lam)])
+    if 'lr' in cols:                            # the momentum-0 SGD edge: lam above it is past the stability limit
+        lr = cols['lr']
+        ok = np.isfinite(lr) & (lr > 0)
+        if ok.any():
+            hs += ax.plot(step[ok], 2 / lr[ok], '-', color='#ce93d8', linewidth=1.1, alpha=0.85, label='2/lr')
+            v.append(2 / lr[ok][-1])            # its current level sets the range (a warmup from 0 runs off the top)
+    if v:
+        ax.set_ylim(0, max(v) * 1.25)           # headroom for the legend
     style(ax, 'lam', '#ff8a65')
-    ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3)
+    ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=len(hs))
     ax.set_title('SHARP: lam, the top Hessian eigenvalue of one training window\'s loss (the sharpness; '
-                 'in units of the base lr)', fontsize=8, loc='left', pad=2)
+                 'in units of the base lr), and 2/lr, the momentum-0 SGD stability edge', fontsize=8, loc='left', pad=2)
 
 # restarts -----------------------------------------------------------------------------------
 for s, _ in restarts:
