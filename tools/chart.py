@@ -539,15 +539,14 @@ if 'optimizer' in axes:
     ax = axes['optimizer']
     hs = []
     if 'grad' in cols:
-        # as the train loss, but fainter: grad is smooth, so its dots stack into a solid band
-        ax.plot(step, cols['grad'], '.', color='y', markersize=0.5, alpha=0.12)
+        ax.plot(step, cols['grad'], '.', color='y', markersize=1, alpha=0.3)    # a point cloud, as tau and beta
         rx, ry = roll(step, cols['grad'], args.smooth)
         hs += ax.plot(rx, ry, '-', color='y', linewidth=1.0, alpha=0.8, label='grad')
         top = ylim_top(cols['grad'], 'grad')
         if top:                         # room below the curve (35 % of its span), so the lower-right legend is clear
             g = cols['grad'][np.isfinite(cols['grad'])]
             lo = float(np.percentile(g, 1))
-            ax.set_ylim(min(0.0, lo - 0.35 * (top - lo)), top)
+            ax.set_ylim(lo - 0.35 * (top - lo), top)   # not from 0: a STEP grad is a mean over --monitor updates
     style(ax, 'grad norm', 'y')
     ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda y, _: f'{y:g}' if y >= 0 else ''))  # no ticks <0
     if 'lr' in cols:
