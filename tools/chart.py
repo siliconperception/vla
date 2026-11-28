@@ -22,10 +22,10 @@
 #
 # Panels (each drawn only when the log has its data):
 #   restarts   a lane of labels: the arguments each restart changed (ARGS lines)
-#   loss       training loss (dots + rolling mean), EVAL clean / median, EVALW cold / warm;
-#              best EVAL starred and listed below the legend, last EVAL annotated
+#   loss       training loss (dots), EVAL clean / median, EVALW cold / warm, only for the corpora the run
+#              trains on (--mix of the latest ARGS); best EVAL starred and listed below the legend, last EVAL annotated
 #   distance   EVALB loss by position in the document: near on the left axis, the rest right
-#   optimizer  grad (left), lr (right; the momentum is in the header)
+#   optimizer  grad (left), lr (right, linear; the momentum is in the header)
 #   state      dff_std and dff_mean (left, one shared scale), dff_max (right)
 #   generation GENSCORE min_p (left), GENSCORE / EVALG fluency % (right)
 #   eval diag  EVALW warm penalty (left), EVAL runaway % and GENSCORE rep1 % (right)
@@ -36,6 +36,7 @@
 #   babylm     eval accuracy %: EVALBL macro per BabyLM suite (blimp, supplement, ewok, entity; circles, ema solid,
 #              live dashed) and EVALSB acc per standard benchmark (hellaswag, arc, piqa, winogrande, mmlu; squares),
 #              with a dotted line at each task's chance (20, 25, 50)
+#   sharp      SHARP eta*lam (the sharpness in units of the lr) against the optimizer's stability limit
 # --view default draws restarts, loss, optimizer, other, babylm and sharp; --view all draws every panel.
 # A dotted vertical line marks every restart (STARTUP) that changed the training on every panel (--all_restarts: all).
 # Under the step axis: the training time (wall clock between STEP lines, stops and restarts left out).
@@ -265,7 +266,7 @@ def parselog(fn):
                 eg=eg, restarts=restarts, dw=dict(sorted(dw.items())),
                 sh=np.array([(k,) + v for k, v in sorted(sh.items())], dtype=float).reshape(-1, 8),
                 bl={k: np.array(sorted(v.items()), dtype=float).reshape(-1, 2) for k, v in bl.items()},
-                chance=chance, bench=bench)
+                chance=chance, bench=bench, mix=(argsets[-1].get('mix', '') if argsets else '').strip("'"))
 
 
 print('loading', args.log)
@@ -398,7 +399,10 @@ def _fmt_step(s):
 KNOWN = {'loss', 'grad', 'lr', 'mom', 'dff_mean', 'dff_std', 'dff_max'}
 _data_cols = [k for k in cols if re.match(r'(ex|ep|tok)_', k)]
 _other = [k for k in cols if k not in KNOWN and k not in _data_cols]
-_ev_main = sorted(k for k, a in ev.items() if a.size)[0] if any(a.size for a in ev.values()) else None
+_train = {c.split(':')[0] for c in d['mix'].split(',') if c}    # the corpora the run trains on now
+_trained = lambda k: not _train or k.split('~', 1)[0] in _train   # an EVAL key is corpus[~ema]
+_ev_main = (sorted((not _trained(k), k) for k, a in ev.items() if a.size)[0][1]   # a trained corpus first
+            if any(a.size for a in ev.values()) else None)
 _have = dict(
     restarts=bool(restarts),
     loss='loss' in cols or _ev_main is not None,
@@ -475,7 +479,7 @@ if 'loss' in axes:
         rx, ry = roll(step, y, args.smooth)    # not drawn (the evals are the curves to read); it sets the y range
         vals += list(ry)
     for i, (k, a) in enumerate(sorted(evw.items())):
-        if a.size:
+        if a.size and _trained(k):
             ax.plot(a[:, 0], a[:, 1], '--', color=EV_COLORS[i % 5], linewidth=0.8, alpha=0.7,
                     label=f'EVALW {k} cold')
             ax.plot(a[:, 0], a[:, 2], ':', color=EV_COLORS[i % 5], linewidth=0.8, alpha=0.7,
@@ -483,7 +487,7 @@ if 'loss' in axes:
             vals += list(a[:, 1]) + list(a[:, 2])
     bests = []                                      # best-EVAL labels, listed below the legend
     for i, (k, a) in enumerate(sorted(ev.items())):
-        if not a.size:
+        if not a.size or not _trained(k):
             continue
         c = EV_COLORS[i % 5]
         ax.plot(a[:, 0], a[:, 1], 'o-', color=c, markersize=3, linewidth=1.0, label=f'EVAL {k}')
@@ -550,10 +554,8 @@ if 'optimizer' in axes:
         t = twin(ax, CONTROL)
         hs += t.plot(step, cols['lr'], '-', color=CONTROL, linewidth=1.0, label='lr')
         lp = cols['lr'][np.isfinite(cols['lr']) & (cols['lr'] > 0)]
-        if lp.size:                     # log: a warmup from 0 and the controller's moves span decades
-            t.set_yscale('log')
-            t.set_ylim(1e-3, max(lp.max() * 1.3, 2e-3))   # a fixed floor, so charts of different runs compare
-            _logticks(t)
+        if lp.size:                     # linear: the schedules are piecewise linear (ramp, hold)
+            t.set_ylim(0, lp.max() * 1.15)
         t.set_ylabel('lr', fontsize=9)
         t.yaxis.set_major_formatter(ticker.FormatStrFormatter('%g'))
     legend(ax, hs, 'lower right')
@@ -755,37 +757,18 @@ if 'babylm' in axes:                            # EVALBL: macro accuracy per sui
     ax.set_title('EVAL accuracy %: BabyLM suites (EVALBL macro, circles) and standard benchmarks (EVALSB acc, '
                  f'squares); dotted: chance {", ".join(f"{x:g}" for x in cs)}', fontsize=8, loc='left', pad=2)
 
-if 'sharp' in axes:
+if 'sharp' in axes:                             # eta*lam against the stability limit (2 for momentum-0 SGD)
     ax = axes['sharp']
     s, lam, inv, el, lim, _, lr_to, tg = sh.T
-    hs = ax.plot(s, el, '.-', color='w', markersize=4, linewidth=0.8, alpha=0.45, label='eta*lam')
-    if len(el) >= 5:                    # the steady state: a running median of 5 probes (one-window lam is noisy)
-        pe = np.pad(el, 2, mode='edge')
-        md = np.array([np.nanmedian(pe[i:i + 5]) for i in range(len(el))])
-        hs += ax.plot(s, md, '-', color='#4fc3f7', linewidth=1.6, alpha=0.95, label='median of 5')
-    if np.isfinite(tg).any():
-        hs += ax.step(s, tg, '-', where='post', color=CONTROL, linewidth=1.0, label='target')
-    hs += ax.step(s, lim, ':', where='post', color='#9e9e9e', linewidth=1.1, label='limit')
-    t = twin(ax, '#ff8a65')
-    hs += t.plot(s, lam, '.:', color='#ff8a65', markersize=3, linewidth=0.9, alpha=0.7, label='lam (right)')
-    hs += t.plot(s, inv, '-', color='#ce93d8', linewidth=1.1, alpha=0.85, label='2/lr (right)')  # lam's SGD edge
-    # log scales: the steady state sits near the target, while warmup and restarts span decades
-    pos = lambda x: x[np.isfinite(x) & (x > 0)]
-    v = np.r_[pos(el), pos(lim), pos(tg)]
+    hs = ax.plot(s, el, '.-', color='w', markersize=4, linewidth=0.9, alpha=0.8, label='eta*lam')
+    hs += ax.step(s, lim, ':', where='post', color='#9e9e9e', linewidth=1.2, label='limit')
+    v = np.r_[el[np.isfinite(el)], lim[np.isfinite(lim)]]
     if v.size:
-        ax.set_yscale('log')
-        ax.set_ylim(v.min() / 1.3, v.max() * 2.2)      # headroom for the legend
-        _logticks(ax)
-    w = np.r_[pos(lam), pos(inv)]
-    if w.size:
-        t.set_yscale('log')
-        t.set_ylim(w.min() / 1.3, w.max() * 2.2)
-        _logticks(t)
-    t.set_ylabel('lam  top eigenvalue', fontsize=9)
+        ax.set_ylim(0, v.max() * 1.25)          # headroom for the legend
     style(ax, 'eta*lam', 'w')
     ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=len(hs))
-    ax.set_title('SHARP: eta*lam (log) with its running median, against the target and the limit (left); '
-                 'one-window Hessian top eigenvalue lam (dotted) and 2/lr, its momentum-0 SGD edge (log, right)', fontsize=8, loc='left', pad=2)
+    ax.set_title('SHARP: eta*lam, the one-window Hessian top eigenvalue lam times the lr, against the '
+                 'stability limit (dotted; 2 for momentum-0 SGD)', fontsize=8, loc='left', pad=2)
 
 # restarts -----------------------------------------------------------------------------------
 for s, _ in restarts:
