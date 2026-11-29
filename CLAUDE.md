@@ -20,12 +20,19 @@ exports to the Hugging Face hub (`--push`) and loads from it (`--pretrained`). T
 
 ## Releases
 
-Hugging Face holds one model, `siliconperception/vla`, overwritten by each release (no tags, history squashed).
-`docs/model_card.md`, `docs/index.html` and `docs/spec/README.md` are generated: edit the templates in
-`tools/release/*.in` and the numbers in `tools/release/release.json`, then run `python tools/release_docs.py`,
-so the card and the web page always agree. Push with `vla.py --load <frozen copy> --push --card
-docs/model_card.md`, then `HfApi().super_squash_history('siliconperception/vla')`, and check that
-`vla.py --pretrained --eval` matches the local score exactly.
+Hugging Face holds one model, `siliconperception/vla`, overwritten by each release (history squashed to one commit).
+Two kinds (procedure in detail: `tools/release_weights.py`'s docstring):
+
+- **Full release** (a new run becomes the release): edit `tools/release/*.in` and `tools/release/release.json`,
+  run `python tools/release_docs.py github` (writes `README.md`, `docs/index.html`, `docs/spec/README.md`), commit
+  and `git tag vNNN`, then `python tools/release_weights.py --ckpt <copy> --log log/exp.<run> --out <dir> --push
+  --force` (the first push of a version skips the score gate).
+- **Weights release** (same run, better weights; Hugging Face only): `vla.py --release_every_h H --release_push`
+  runs `tools/release_weights.py` detached on the CPU at checkpoint steps with EVALBL + EVALSB. It pushes only
+  when the primary score (release.json) beats the published one, checks `vla.py --pretrained --eval` against it
+  exactly, and rolls back otherwise. The github.io page reads `metrics.json`, the chart and samples from the hub.
+
+The token is `~/.config/vla/hf_token` (mode 600), read only by `release_weights.py`.
 
 ## Conventions
 

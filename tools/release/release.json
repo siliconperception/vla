@@ -1,47 +1,10 @@
 {
- "version": "v662",
- "step": 10800000,
+ "version": "v760",
+ "tag": "v760",
+ "hf_repo": "siliconperception/vla",
+ "run": "v760_cd7x5_fwedu_pl06_rp1_sgd_mom0_auto100k_1lam_hold_h12d24_nobn_decpool_dw",
+ "primary": "fwedu",
  "rows": 16,
- "fwedu": 4.068287,
- "fineweb": 4.341959,
- "babylm": 3.873481,
- "blimp": 73.6,
- "comve": 66.3,
- "runaway": 10,
- "min_p": 0.0064,
- "pythia70m": {
-  "step16": {
-   "fwedu": 10.4888,
-   "fw": 10.489,
-   "baby": 10.2853,
-   "blimp": 53.5,
-   "comve": 54.8
-  },
-  "step32": {
-   "fwedu": 9.7928,
-   "fw": 9.8234,
-   "baby": 9.4483,
-   "blimp": 52.0,
-   "comve": 54.0
-  },
-  "main": {
-   "fwedu": 3.5786,
-   "fw": 3.7312,
-   "baby": 3.2496,
-   "blimp": 75.7,
-   "comve": 69.7
-  }
- },
- "samples": [
-  {
-   "prompt": "The best way to learn a new language is",
-   "text": "to change the name of a teacher or student."
-  },
-  {
-   "prompt": "The history of the bicycle began in",
-   "text": "1879. The first generation of wheelcarriages resulted in the Second World War, …"
-  }
- ],
- "tokens": 172800000,
- "updates": 42187
+ "tokens_per_update": 4096,
+ "note": "identity of the full release (weight-independent); metrics.json on Hugging Face holds everything that changes with the weights"
 }

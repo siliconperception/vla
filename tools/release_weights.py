@@ -52,6 +52,9 @@ ap.add_argument('--n_null', type=int, default=400, help='tokens per <NUL> sample
 ap.add_argument('--bench', type=int, default=1000, help='benchmark items each, when they must run on the CPU')
 ap.add_argument('--since', type=int, default=None, help='health check: log lines after this step (default: the '
                                                         'step of the metrics.json on Hugging Face, else 0)')
+ap.add_argument('--bench_device', default='cpu', help='where the BabyLM suite and benchmarks run when the log '
+                'lacks them (cuda: minutes instead of hours; the corpus evals stay on the CPU)')
+ap.add_argument('--bench_gpu', default='0', help='--bench_device cuda: CUDA_VISIBLE_DEVICES for that eval')
 ap.add_argument('--threads', type=int, default=8, help='CPU threads for the evals and generation')
 ap.add_argument('--python', default=sys.executable)
 ap.add_argument('--token_file', default=os.path.expanduser('~/.config/vla/hf_token'))
@@ -86,9 +89,9 @@ def log(msg):
     open(os.path.join(work, 'release.log'), 'a').write(line + '\n')
 
 
-def run(cmd, out=None):
+def run(cmd, out=None, env=None):
     log('$ ' + ' '.join(repr(c) if (' ' in c or not c) else c for c in cmd))
-    r = subprocess.run(cmd, env=CPU, cwd=ROOT, text=True, capture_output=True, stdin=subprocess.DEVNULL)
+    r = subprocess.run(cmd, env=env or CPU, cwd=ROOT, text=True, capture_output=True, stdin=subprocess.DEVNULL)
     if out:
         open(out, 'w').write(r.stdout + r.stderr)
     if r.returncode:
@@ -194,12 +197,31 @@ ej = a.eval_json or os.path.join(work, 'eval.json')
 if not a.eval_json:
     cmd = VLA + ['--load', frozen, '--eval', '--device', 'cpu', '--eval_corpora', ','.join(CORPORA), '--eval_docs', '100',
                  '--eval_json', ej, '--log', os.path.join(work, 'eval.log')]
-    if need_bl:
-        cmd += ['--eval_babylm', '1']
+    extra = (['--eval_babylm', '1'] if need_bl else []) + (['--eval_bench', str(a.bench)] if need_sb else [])
     if need_sb:
-        log(f'WARNING: no EVALSB at step {step} in the log; running the benchmarks on the CPU ({a.bench} items each, slow)')
-        cmd += ['--eval_bench', str(a.bench)]
+        log(f'WARNING: no EVALSB at step {step} in the log; running the benchmarks on the {a.bench_device} '
+            f'({a.bench} items each{", slow" if a.bench_device == "cpu" else ""})')
+    E2 = None
+    if extra and a.bench_device != 'cpu':
+        # first (vla.py --release_every_h never gets here: its steps have EVALBL + EVALSB in the log), so a manual
+        # full release can run this while the trainer is stopped and restart it before the slow CPU evals. The
+        # corpus losses stay on the CPU (the --pretrained round trip reproduces them exactly there); the BabyLM
+        # suite and the benchmarks are accuracies, which the device does not change
+        ej2 = os.path.join(work, 'eval_bench.json')
+        run(VLA + ['--load', frozen, '--eval', '--device', a.bench_device, '--eval_corpora', PRIMARY, '--eval_docs', '1',
+                   '--eval_json', ej2, '--log', os.path.join(work, 'eval_bench.log')] + extra,
+            out=os.path.join(work, 'eval_bench.out'), env=dict(CPU, CUDA_VISIBLE_DEVICES=a.bench_gpu))
+        E2 = json.load(open(ej2))
+        log(f'{a.bench_device} evals done: {", ".join(k for k in ("babylm", "bench") if E2["results"].get(k))}')
+    else:
+        cmd += extra
     run(cmd, out=os.path.join(work, 'eval.out'))
+    if E2:
+        E = json.load(open(ej))
+        for k_ in ('babylm', 'bench'):
+            if E2['results'].get(k_):
+                E['results'][k_] = E2['results'][k_]
+        json.dump(E, open(ej, 'w'), indent=1)
 E = json.load(open(ej))
 if int(E['step']) != step:
     sys.exit(f'{ej} is step {E["step"]}, the checkpoint {step}')

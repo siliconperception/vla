@@ -81,7 +81,7 @@
     saves power: there are no DRAM chips to keep refreshed and no high-speed interface driving signals between chips,
     and reading a weight from on-chip SRAM takes on the order of a hundred times less energy than fetching it from
     off-chip DRAM. The same small kernels run at
-    every grid position and every tick, so about twenty-five million trained weights drive a state of 4.5 million
+    every grid position and every tick, so about twenty-six million trained weights drive a state of 5.4 million
     values: associative memories at every grid position, written by the gated delta rule.</p>
     <p class="lede">The state also has a fixed size. Every tick does exactly the same work and finishes in the same
     time, however long the model has been running.</p>
@@ -91,88 +91,96 @@
       <a href="https://github.com/siliconperception/vla/blob/main/docs/spec/README.md">Functional spec</a>
       <a href="https://github.com/siliconperception/vla/tree/main/paper">Paper (in preparation)</a>
     </nav>
-    <p class="note">Current release: <b>v662</b>, step 10,800,000 (172.8 M training tokens).</p>
+    <p class="note">Current release: <b>v760</b> (code tag <a href="https://github.com/siliconperception/vla/tree/v760">v760</a>); weights at step <span data-m="step" data-f="int">…</span> (<span data-m="tokens" data-f="tok">…</span> training tokens), updated <span data-m="date">…</span>. <span id="live-status"></span></p>
   </header>
 
   <figure>
-    <a class="fig" href="figures/vla_v662.svg" title="Open the full-size figure">
-      <img src="figures/vla_v662.svg" alt="Block diagram of one clock tick, in two panes. Top: the current token is embedded, normalized, copied to every position of a 9x9 grid and mixed by a 1x1 convolution, then passes through seven ConvDelta blocks, each five 3x3 conv-BatchNorm-ReLU layers and a 1x1 convolution around a skip, then a delta-rule memory with its state S whose read is added back; a tree of 3x3 convolutions and a frozen output layer give the next token, fed back as the next input. Bottom: one block in detail, with the query, key and value projections and their causal conv over the last 4 ticks, the write strength and decay gates, the gated delta rule update of the 32x32 memory per head and position, and its read.">
+    <a class="fig" href="figures/vla_v760.svg" title="Open the full-size figure">
+      <img src="figures/vla_v760.svg" alt="Block diagram of one clock tick, in two panes. Top: the current token is embedded, normalized, copied to every position of a 9x9 grid and mixed by a 1x1 convolution, then passes through seven ConvDelta blocks, each five 3x3 conv-ReLU layers and a 1x1 convolution around a skip, then a delta-rule memory with its state S whose read is added back; the average over the grid and a frozen output layer give the next token, fed back as the next input. Bottom: one block in detail, with the query, key and value projections and their causal conv over the last 4 ticks, the write strength and decay gates, the gated delta rule update of the 24x24 memory per head and position, and its read.">
     </a>
-    <figcaption>One clock tick of the published model (v662). Top: the whole model, text only: the
-    current token on every position of the 9 × 9 grid, seven ConvDelta blocks, and the decoder. Bottom: one
-    block, five 3 × 3 convs with BatchNorm and a 1 × 1 around a skip, then a gated delta-rule memory at every grid
-    position (6 heads of 32 × 32). The
+    <figcaption>One clock tick of the published model (v760). Top: the whole model, text only: the
+    current token on every position of the 9 × 9 grid, seven ConvDelta blocks, and the decoder (the mean over the grid). Bottom: one
+    block, five 3 × 3 convs and a 1 × 1 around a skip, then a gated delta-rule memory at every grid
+    position (12 heads of 24 × 24). The
     <a href="https://github.com/siliconperception/vla/blob/main/docs/spec/README.md">functional spec</a> walks
     through every part. Select the figure to open it full size.</figcaption>
   </figure>
   <div class="facts">
     <div class="fact"><b>500 Hz</b><span>target tick rate on one chip, with the same work every tick</span></div>
-    <div class="fact"><b>4.5 M</b><span>values of state, fixed in size: 7 blocks × 81 positions × 6 heads of 32 × 32 memories, and the last 3 ticks of their inputs</span></div>
-    <div class="fact"><b>25.1 M</b><span>trained parameters, small enough to hold every weight in on-chip SRAM</span></div>
-    <div class="fact"><b>1 … 1,024</b><span>ticks: the fixed memory time scales, log-spaced over all 42 heads; the input moves each within ×/÷4</span></div>
+    <div class="fact"><b>5.4 M</b><span>values of state, fixed in size: 7 blocks × 81 positions × 12 heads of 24 × 24 memories, and the last 3 ticks of their inputs</span></div>
+    <div class="fact"><b>23.5 M</b><span>trained parameters, small enough to hold every weight in on-chip SRAM</span></div>
+    <div class="fact"><b><span data-m="windows_range" data-f="range">learned</span></b><span>ticks: the learned base windows of each block's 12 heads in the current weights (initialized 1 … 64); the input stretches each token's window from half that without limit</span></div>
   </div>
 
   <h2>How a tick works</h2>
   <ol>
     <li>The current token is embedded, normalized and copied to all 81 positions of a 9 × 9 grid, then mixed by a
     1 × 1 convolution. Earlier tokens reach the model only through its state.</li>
-    <li>Seven ConvDelta blocks, in series. Each applies five 3 × 3 convolutions with BatchNorm and ReLU and a 1 × 1
+    <li>Seven ConvDelta blocks, in series. Each applies five 3 × 3 convolutions with ReLU (no normalization) and a 1 × 1
     convolution, around a skip.</li>
-    <li>At every grid position, 1 × 1 convolutions and a short causal convolution over the last 4 ticks give 6
+    <li>At every grid position, 1 × 1 convolutions and a short causal convolution over the last 4 ticks give 12
     heads of query, key and value; two more give a write strength β and a decay α. Each head forgets over its own
-    fixed time scale, which the input can stretch or shrink up to 4×. Each head's 32 × 32 memory is updated by the
+    learned time scale, which the input can halve or stretch without limit. Each head's 24 × 24 memory is updated by the
     gated delta rule, M ← α M (I − β k kᵀ) + β v kᵀ: decay, erase what was stored at key k, write v there. It is
     read with the query and added back through a 1 × 1 convolution.</li>
-    <li>A small tree of convolutions collapses the last block's grid to one vector, and a frozen output layer gives
-    the next token, which is fed back as the next input.</li>
+    <li>The last block's grid is averaged to one vector (no weights), and a frozen output layer gives the next
+    token, which is fed back as the next input.</li>
   </ol>
   <p class="note">In training, the convolutions run on all 256 ticks of a window at once, and the memories are
   trained over the window by an exact chunked parallel scan. On a chip the model runs one tick at a time, with the
   same result.</p>
 
-  <h2>Results</h2>
-  <div class="placeholder">
-    <span class="tag">In preparation</span>
-    <h3>VLA against pythia-70m, at matched training tokens</h3>
-    <p>Pythia publishes checkpoints from the start of its training, so a small CNN with a fixed-size state can be
-    compared with a transformer at every point along the way, not only at the end. The plan:</p>
-    <ol>
-      <li><b>Same documents.</b> Score both models on the same held-out FineWeb-Edu and FineWeb documents, by the same rule
-      (nats per token, and per character, which does not depend on the tokenizer).</li>
-      <li><b>Loss against tokens seen.</b> One curve per model: the published VLA weights at each step pushed to
-      Hugging Face, and pythia-70m at its checkpoints from 2 M to 300 B tokens.</li>
-      <li><b>Use of context.</b> Loss by position in the document (tokens 0-63, 64-255, 256-1023): how much each
-      model gains from what it has already read.</li>
-      <li><b>Grammar and common sense.</b> BLiMP and ComVE minimal pairs at matched tokens.</li>
-      <li><b>Cost per token.</b> Weights, state and operations per token, next to the scores.</li>
-    </ol>
-    <p class="note">Pythia was trained on the Pile, not FineWeb-Edu; the comparison will show both models on both.
-    Interim scores for the current weights are on the <a href="https://huggingface.co/siliconperception/vla">model card</a>.</p>
-  </div>
-
   <h2>Scores</h2>
+  <p class="note">These numbers, the training chart and the samples below are read from the
+  <a href="https://huggingface.co/siliconperception/vla">model card</a>'s <a href="https://huggingface.co/siliconperception/vla/blob/main/metrics.json">metrics.json</a>
+  each time this page opens, so they always describe the weights on Hugging Face, which are updated as training
+  goes on. Every document, sentence and question is read from a zero state. Comparisons with transformers trained
+  on the same tokens are left for the paper.</p>
   <div class="tablewrap"><table>
-    <tr><th></th><th class="n">VLA v662</th><th class="n">pythia-70m</th><th class="n">pythia-70m</th><th class="n">pythia-70m</th></tr>
-    <tr><td>training tokens</td><td class="n">172.8 M</td><td class="n">33.6 M</td><td class="n">67.1 M</td><td class="n">300 B</td></tr>
-    <tr><td>FineWeb-Edu held-out, nats/token</td><td class="n">4.068</td><td class="n">10.489</td><td class="n">9.793</td><td class="n">3.579</td></tr>
-    <tr><td>FineWeb held-out, nats/token</td><td class="n">4.342</td><td class="n">10.489</td><td class="n">9.823</td><td class="n">3.731</td></tr>
-    <tr><td>BabyLM 2026 dev, nats/token</td><td class="n">3.873</td><td class="n">10.285</td><td class="n">9.448</td><td class="n">3.250</td></tr>
-    <tr><td>BLiMP, % of 1,005 pairs</td><td class="n">73.6</td><td class="n">53.5</td><td class="n">52.0</td><td class="n">75.7</td></tr>
-    <tr><td>ComVE, % of 999 pairs</td><td class="n">66.3</td><td class="n">54.8</td><td class="n">54.0</td><td class="n">69.7</td></tr>
+    <tr><th>held-out text</th><th class="n">nats / token</th></tr>
+    <tr><td>FineWeb-Edu (held out from training)</td><td class="n" data-m="scores.fwedu.nats" data-f="f3">…</td></tr>
+    <tr><td>FineWeb (a broader web corpus, not trained on)</td><td class="n" data-m="scores.fineweb.nats" data-f="f3">…</td></tr>
+    <tr><td>BabyLM 2026 dev</td><td class="n" data-m="scores.babylmdev.nats" data-f="f3">…</td></tr>
   </table></div>
-  <p class="note">pythia-70m (EleutherAI) is a transformer with the same tokenizer and 19 M parameters outside its embedding and output layer, shown
-  at about this model's training tokens and fully trained; same documents, same pairs, same scoring rule (see the
-  <a href="https://huggingface.co/siliconperception/vla">model card</a>). Pythia was trained on the Pile, this
-  model on FineWeb-Edu. Matched tokens are not matched training: at 33.6 M and 67.1 M tokens pythia has made only 16
-  and 32 updates (of 2 M tokens each), at the start of its warm-up; this model has made 42,187 (of 4,096
-  tokens). Fully trained pythia-70m is the fair reference. The published weights are a running average of the
-  trained weights (time constant 300 updates).</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>BabyLM 2026 zero-shot suite</th><th class="n">items</th><th class="n">accuracy %</th><th class="n">chance %</th></tr></thead>
+    <tbody id="t-babylm"></tbody>
+  </table></div>
+  <div class="tablewrap"><table>
+    <thead><tr><th>standard benchmarks, zero-shot</th><th class="n">items</th><th class="n">acc %</th><th class="n">acc_norm %</th><th class="n">chance %</th></tr></thead>
+    <tbody id="t-bench"></tbody>
+  </table></div>
+  <p class="note">BabyLM: the 2026 fast eval, scored as its official pipeline scores a causal language model (macro
+  accuracy). Standard benchmarks: prompts as EleutherAI's lm-evaluation-harness writes them; each choice scored by
+  its summed log probability (acc) and per character (acc_norm). A model this small and this early in training is
+  expected near chance on the knowledge benchmarks (MMLU, ARC); they are tracked so progress shows as it trains.
+  The published weights are a running average of the trained weights (time constant 300 updates).</p>
+
+  <h2>Training</h2>
+  <figure>
+    <a class="fig" href="https://huggingface.co/siliconperception/vla/blob/main/train.png" title="Open the chart on Hugging Face">
+      <img src="https://huggingface.co/siliconperception/vla/resolve/main/train.png" alt="Five stacked charts of the training run of the published weights against the step: training loss and held-out FineWeb-Edu eval of the trained weights and of their running average; gradient norm and learning rate; mean memory window and write strength; BabyLM accuracies; and the measured sharpness lambda against 2 over the learning rate." loading="lazy">
+    </a>
+    <figcaption>The run that produced the published weights (v760), from scratch to step
+    <span data-m="step" data-f="int">…</span>, drawn from its log. From top: training loss and held-out FineWeb-Edu
+    eval, of the trained weights (blue) and their running average (green, the published weights); gradient norm and
+    learning rate; mean memory window τ and write strength β; BabyLM suites' accuracy; and the measured
+    sharpness λ against 2/η, the stability edge of plain gradient descent (the learning rate is held at 1/λ₀ after
+    its ramp). The chart is also on Hugging Face as <a href="https://huggingface.co/siliconperception/vla/blob/main/train.svg">SVG</a>, and the
+    <a href="https://huggingface.co/siliconperception/vla/blob/main/train.log">full training log</a> (plain text) is there
+    with the weights.</figcaption>
+  </figure>
 
   <h2>Samples</h2>
-  <p>From the prompt in bold, with the published weights (172.8 M tokens of training). Locally fluent in places,
-  repetitive, not yet coherent:</p>
-  <blockquote><b>The best way to learn a new language is</b> to change the name of a teacher or student.</blockquote>
-  <blockquote><b>The history of the bicycle began in</b> 1879. The first generation of wheelcarriages resulted in the Second World War, …</blockquote>
+  <p>With the published weights (step <span data-m="step" data-f="int">…</span>), regenerated with every update.
+  Every sample in full is in <a href="https://huggingface.co/siliconperception/vla/blob/main/samples.md">samples.md</a>.</p>
+  <h3>From nothing</h3>
+  <p class="note">From <code>&lt;NUL&gt;</code> alone, no prompt (seeds 1, 2, …), each 400 tokens cut at its last
+  full sentence: what the model writes about on its own.</p>
+  <div id="samples-null"><p class="note">Loading samples from Hugging Face…</p></div>
+  <h3>From a prompt</h3>
+  <p class="note">The prompt in bold (seed 1, 200 tokens, the first sentences).</p>
+  <div id="samples"><p class="note">Loading samples from Hugging Face…</p></div>
 
   <h2>Try it</h2>
 <pre><code>git clone https://github.com/siliconperception/vla && cd vla
@@ -182,8 +190,9 @@ for p in "The colors of the rainbow are" \
          "My grandmother's recipe for apple pie starts with" \
          "When you plant a vegetable garden, the first thing to do is" \
          "The history of the bicycle began in"; do
-  python vla.py --pretrained --generate --n 120 --prompt "$p" --device cuda
-done</code></pre>
+  python vla.py --pretrained --generate --n 200 --prompt "$p" --device cuda
+done
+python vla.py --pretrained --generate --n 400 --prompt "" --seed 1 --device cuda   # from nothing</code></pre>
 
   <h2>Built on</h2>
   <ul>
@@ -194,9 +203,9 @@ done</code></pre>
     <li>Data-dependent decay per head: Dao, Gu, <a href="https://arxiv.org/abs/2405.21060">Transformers are SSMs</a> (Mamba-2, 2024)</li>
     <li>A state at every position of a conv grid: Shi et al., <a href="https://arxiv.org/abs/1506.04214">Convolutional LSTM Network</a> (2015)</li>
     <li>Short causal conv before the memory: Fu et al., <a href="https://arxiv.org/abs/2212.14052">Hungry Hungry Hippos</a> (2022); Gu, Dao, <a href="https://arxiv.org/abs/2312.00752">Mamba</a> (2023)</li>
-    <li>Residual blocks: He et al., <a href="https://arxiv.org/abs/1512.03385">Deep Residual Learning for Image Recognition</a> (2015); batch norm: Ioffe, Szegedy, <a href="https://arxiv.org/abs/1502.03167">Batch Normalization</a> (2015); RMS norm: Zhang, Sennrich, <a href="https://arxiv.org/abs/1910.07467">Root Mean Square Layer Normalization</a> (2019)</li>
-    <li>Tokenizer, frozen embedding and output layer, reference model: Biderman et al., <a href="https://arxiv.org/abs/2304.01373">Pythia</a> (2023)</li>
-    <li>Optimizer: Loshchilov, Hutter, <a href="https://arxiv.org/abs/1711.05101">Decoupled Weight Decay Regularization</a> (2017), then plain SGD; weight averaging: Polyak, Juditsky, <a href="https://doi.org/10.1137/0330046">Acceleration of Stochastic Approximation by Averaging</a> (1992); data: Lozhkov et al., <a href="https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu">FineWeb-Edu</a> (2024); Penedo et al., <a href="https://arxiv.org/abs/2406.17557">The FineWeb Datasets</a> (2024)</li>
+    <li>Residual blocks: He et al., <a href="https://arxiv.org/abs/1512.03385">Deep Residual Learning for Image Recognition</a> (2015); RMS norm: Zhang, Sennrich, <a href="https://arxiv.org/abs/1910.07467">Root Mean Square Layer Normalization</a> (2019)</li>
+    <li>Tokenizer, frozen embedding and output layer: Biderman et al., <a href="https://arxiv.org/abs/2304.01373">Pythia</a> (2023)</li>
+    <li>Optimizer: plain SGD, its learning rate ramped to the inverse of the initial sharpness, then held: Cohen et al., <a href="https://arxiv.org/abs/2103.00065">Gradient Descent on Neural Networks Typically Occurs at the Edge of Stability</a> (2021); weight averaging: Polyak, Juditsky, <a href="https://doi.org/10.1137/0330046">Acceleration of Stochastic Approximation by Averaging</a> (1992); data: Penedo et al., <a href="https://arxiv.org/abs/2406.17557">The FineWeb Datasets</a> (2024)</li>
   </ul>
 
   <footer>
@@ -205,5 +214,60 @@ done</code></pre>
     (<a href="https://github.com/siliconperception/vla/blob/main/PATENTS">patent notice</a>).
   </footer>
 </main>
+<script>
+// Weight-dependent numbers live on Hugging Face (metrics.json, rewritten by every weights release); this page only
+// describes the model. Fill every [data-m] element from it; on failure, point at the model card.
+(function () {
+  var URL = 'https://huggingface.co/siliconperception/vla/resolve/main/metrics.json';
+  try { var q = new URLSearchParams(location.search).get('metrics'); if (q) URL = q; } catch (e) {}   // ?metrics=<url>: preview a staged release
+  function get(o, path) { return path.split('.').reduce(function (x, k) { return x == null ? x : x[k]; }, o); }
+  function fmt(x, f) {
+    if (x == null) return '–';
+    if (f === 'int') return Number(x).toLocaleString('en-US');
+    if (f === 'f3') return Number(x).toFixed(3);
+    if (f === 'f1') return Number(x).toFixed(1);
+    if (f === 'tok') return x >= 1e9 ? (x / 1e9).toLocaleString('en-US', {maximumFractionDigits: 0}) + ' B'
+                                     : (x / 1e6).toLocaleString('en-US', {maximumFractionDigits: x < 1e9 ? 1 : 0}) + ' M';
+    if (f === 'range') { var g = function (v) { return Number(v.toPrecision(2)).toLocaleString('en-US'); };
+                         return g(x[0]) + ' … ' + g(x[1]); }
+    return String(x);
+  }
+  var status = document.getElementById('live-status');
+  fetch(URL, {cache: 'no-cache'}).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+  .then(function (m) {
+    document.querySelectorAll('[data-m]').forEach(function (e) { e.textContent = fmt(get(m, e.dataset.m), e.dataset.f); });
+    function rows(id, obj, cols) {
+      var tb = document.getElementById(id); if (!tb || !obj) return;
+      Object.keys(obj).forEach(function (k) {
+        var r = obj[k], tr = document.createElement('tr'), td = document.createElement('td');
+        td.textContent = r.label || k; tr.appendChild(td);
+        cols.forEach(function (c) { var t = document.createElement('td'); t.className = 'n';
+          t.textContent = c === 'n' ? fmt(r.n, 'int') : fmt(r[c], 'f1'); tr.appendChild(t); });
+        tb.appendChild(tr);
+      });
+    }
+    rows('t-babylm', m.scores && m.scores.babylm_suite, ['n', 'acc', 'chance']);
+    rows('t-bench', m.scores && m.scores.bench, ['n', 'acc', 'acc_norm', 'chance']);
+    var box = document.getElementById('samples'); box.textContent = '';
+    (m.samples || []).forEach(function (s) {
+      var q = document.createElement('blockquote'), b = document.createElement('b');
+      b.textContent = s.prompt; q.appendChild(b); q.appendChild(document.createTextNode(' ' + s.text)); box.appendChild(q);
+    });
+    var bn = document.getElementById('samples-null');
+    if (bn) {
+      bn.textContent = '';
+      (m.samples_null || []).forEach(function (s) {
+        var q = document.createElement('blockquote'); q.textContent = s.text; bn.appendChild(q);
+      });
+      if (!(m.samples_null || []).length) bn.innerHTML = '<p class="note">(none in this update)</p>';
+    }
+  }).catch(function () {
+    if (status) status.innerHTML = 'Live numbers could not be loaded; see the <a href="https://huggingface.co/siliconperception/vla">model card</a>.';
+    var box = document.getElementById('samples');
+    if (box) box.innerHTML = '<p class="note">See the <a href="https://huggingface.co/siliconperception/vla">model card</a> for samples.</p>';
+    var bn = document.getElementById('samples-null'); if (bn) bn.innerHTML = '';
+  });
+})();
+</script>
 </body>
 </html>
