@@ -1166,6 +1166,16 @@ parser.add_argument('--private',    default=False, action='store_true', help='--
 parser.add_argument('--push_dir',   default=None, help='--push: local folder written first (default ./<repo name>)')
 parser.add_argument('--card',       default=None, help='--push: model card (markdown) uploaded as README.md')
 parser.add_argument('--hub_tag',    default=None, help='--push: tag the pushed commit (e.g. the run name)')
+parser.add_argument('--release_every_h', default=0, type=float, metavar='H',
+                    help='training: a weights release (tools/release_weights.py, run detached, nice, on the CPU) at the '
+                         'first checkpoint step with EVALBL and EVALSB (--eval_babylm, --eval_bench), then at the first '
+                         'such step at least H hours after the last; the checkpoint is copied to '
+                         '--release_dir/<run>/<step>/ first. Dry run (the bundle only) unless --release_push')
+parser.add_argument('--release_push', default=False, action=argparse.BooleanOptionalAction,
+                    help='--release_every_h: upload to Hugging Face (release_weights.py --push: only if the primary '
+                         'score beats the published weights, which must be this release\'s version)')
+parser.add_argument('--release_src', default='tools/release', help='--release_every_h: release.json and the templates')
+parser.add_argument('--release_dir', default='lab/releases', help='--release_every_h: where the bundles are written')
 parser.add_argument('--pretrained', default=None, nargs='?', const='siliconperception/vla',
                     metavar='REPO', help='load weights + architecture from a hub repo')
 parser.add_argument('--revision',   default=None, help='--pretrained: branch, tag or commit')
@@ -9461,6 +9471,45 @@ def _save(i, n_examples):
                 'sharpctl': dict(_sharpctl) if args.schedule == 'sharp' else None}, args.save)
 
 
+_release = {'t': None, 'proc': None}
+
+
+def _release_maybe(i):
+    """--release_every_h: start a weights release of the checkpoint just saved, at a step whose EVALBL and EVALSB
+    are in the log, H hours after the last one (the first at the first such step)."""
+    if not args.release_every_h or not args.eval_interval or i % args.eval_interval or i <= _start_step:
+        return
+    k = i // args.eval_interval
+    if not (args.eval_babylm and k % args.eval_babylm == 0 and args.eval_bench and k % max(1, args.eval_bench_every) == 0):
+        return
+    if _release['t'] is not None and time.time() - _release['t'] < args.release_every_h * 3600:
+        return
+    p = _release['proc']
+    if p is not None and p.poll() is None:
+        _emit(f'RELEASE step {i:10} skipped: the release started at step {_release["step"]} is still running')
+        return
+    if not os.path.exists(args.save):
+        return
+    try:
+        run = os.path.basename(args.save).removesuffix('.pt')
+        d = os.path.join(args.release_dir, run, str(i))
+        os.makedirs(d, exist_ok=True)
+        ck = os.path.join(d, 'ckpt.pt')
+        shutil.copyfile(args.save, ck)
+        cmd = ['nice', '-n', '19', sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tools',
+                                                                  'release_weights.py'),
+               '--ckpt', ck, '--log', args.log, '--out', os.path.join(d, 'hf'), '--src', args.release_src]
+        cmd += ['--push'] if args.release_push else []
+        env = {k_: v for k_, v in os.environ.items() if k_ not in ('HF_TOKEN', 'HUGGING_FACE_HUB_TOKEN')}
+        env['CUDA_VISIBLE_DEVICES'] = ''
+        _release.update(t=time.time(), step=i, proc=subprocess.Popen(
+            cmd, stdout=open(os.path.join(d, 'release.out'), 'w'), stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, env=env, start_new_session=True))
+        _emit(f'RELEASE step {i:10} started ({"push" if args.release_push else "dry run"}): {d}/release.out')
+    except Exception as e:
+        print(f'WARNING: --release_every_h failed at step {i}: {e!r}', flush=True)
+
+
 def _gen_lines(i):
     """GEN samples (text-only, from <NUL> and --prompt), captions of --gen_images held-out
     images per image eval corpus for the --gen_vis panel (one GENI/REF pair of them in the
@@ -10083,6 +10132,7 @@ try:
 
         if i % args.checkpoint == 0:
             _save(i, n_examples)
+            _release_maybe(i)
             counts = _text_drain()
             te, tt = sum(e for e, _ in counts.values()), sum(t for _, t in counts.values())
             if te:

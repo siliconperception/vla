@@ -1,6 +1,6 @@
 """Draw docs/figures/vla_<model>.svg: one clock tick of a VLA model, 16:9 (1920 x 1080).
 
-usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739] [--out OUT]
+usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760] [--out OUT]
 
 v498: recurrent CNN + two order-2 Legendre memories (4096, 64 ticks) + copy + recall attention, never
 reset. v499: no registers, the recall attention's ring is the whole state, reset at each example.
@@ -53,12 +53,14 @@ v739: v736's model trained by plain SGD (no momentum), the lr ramped 0 -> 0.5 ov
 sharpness; drawn as v736 with the training caption changed.
 v752: v739 with no text decoder weights (--dec_pool: the last block's output averaged over the 9x9 grid goes
 straight to the frozen lm_head; the <NUL> logit masked off), the lr ramped to 2 / lam0 (--sharp_auto, lam0 the
-sharpness of the initial weights) over 50K steps, then steered by the sharpness."""
+sharpness of the initial weights) over 50K steps, then steered by the sharpness.
+v760: v752's model trained on FineWeb-Edu, the lr ramped to 1 / lam0 over 100K steps, then held (--sharp_gain 0);
+drawn as v752 with the training caption changed."""
 import argparse
 import re
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752'))
+ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760'))
 ap.add_argument('--out', default=None)
 a = ap.parse_args()
 NAME = a.model                            # the title and file name
@@ -66,6 +68,9 @@ if a.model == 'v541':
     a.model = 'v540'                      # same model as v540
 if a.model in ('v594', 'v597'):
     a.model = 'v592'                      # same model as v592
+V760 = a.model == 'v760'                  # v752's model, lr ramped to 1 / lam0 then held, FineWeb-Edu
+if V760:
+    a.model = 'v752'
 V752 = a.model == 'v752'                  # v739 with the grid average as the decoder, lr peak 2 / lam0
 if V752:
     a.model = 'v739'
@@ -1193,6 +1198,9 @@ def draw_v536():
                   .replace('sample (+ &lt;NUL&gt;)', 'sample').replace('sample (+ <NUL>)', 'sample')
                   .replace('softmax + sample (+ &lt;NUL&gt; logit)', 'softmax + sample')
                   .replace('softmax + sample (+ <NUL> logit)', 'softmax + sample') for o in out]
+        if V760:                          # the ramp peak 1 / lam0, then the lr held
+            out[:] = [o.replace('SGD, lr ramped to 2/λ₀ then steered by the sharpness',
+                                'SGD, lr ramped to 1/λ₀ then held') for o in out]
     open(a.out or f'docs/figures/vla_{NAME}.svg', 'w').write('\n'.join(out))
 
 
