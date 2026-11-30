@@ -71,7 +71,7 @@ parser.add_argument('--no-restarts', dest='restarts', default=True, action='stor
                     help='do not mark the restarts')
 parser.add_argument('--all_restarts', default=False, action='store_true',
                     help='mark every restart; by default only those that changed a training argument (not a '
-                         'plain resume, nor one that changed only evals, generation or logging)')
+                         'plain resume, nor one that changed only evals, generation, logging or releases)')
 parser.add_argument('--constants', default=False, action='store_true',
                     help='draw STEP columns that are constant over the plotted range (default: not drawn, value in the header)')
 parser.add_argument('--view', default='default', choices=['default', 'all'],
@@ -134,8 +134,8 @@ _ARG_NOISE = {'seed', 'load', 'save', 'log', 'min_p', 'decay_start', 'mom_start'
               'prompt_tune_save', 'hub_repo', 'pretrained', 'revision', 'hub_tag', 'push',
               'private',
               # evals, generation and logging: they change what the log reports, not the weights
-              'eval', 'monitor', 'dead', 'checkpoint', 'doc_log', 'gen_vis', 'sample_vis', 'fluency_target'}
-_ARG_NOISE_PREFIX = ('eval_', 'gen_')
+              'eval', 'monitor', 'dead', 'dw', 'checkpoint', 'doc_log', 'gen_vis', 'sample_vis', 'fluency_target'}
+_ARG_NOISE_PREFIX = ('eval_', 'gen_', 'release_')     # release_: vla.py --release_every_h (automatic HF releases)
 
 
 def _noise(k):
