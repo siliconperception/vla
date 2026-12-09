@@ -61,7 +61,10 @@ parser.add_argument('--head', help='remove first head STEP lines from log', defa
 parser.add_argument('--outliers', default=False, action='store_true',
                     help='plot every sample. By default the leading samples are dropped until '
                          'the body of the run reaches at least half the height of the loss and '
-                         'grad panels, so the startup transient does not set their scale')
+                         'grad panels, so the startup transient does not set their scale, and the SHARP '
+                         'panel is capped at --lam_max')
+parser.add_argument('--lam_max', default=50.0, type=float,
+                    help='the SHARP panel\'s y-axis top (lam), so probe spikes do not set its scale; --outliers shows all')
 parser.add_argument('--sigma', default=0.0, type=float,
                     help='cap the grad and dff_std panels at the median + N standard deviations '
                          'of the last 1000 samples instead of scaling to the samples drawn')
@@ -348,6 +351,7 @@ keep = (step >= x0) & (step <= x1)
 step = step[keep]
 cols = {k: v[keep] for k, v in cols.items()}
 cols = {k: v for k, v in cols.items() if np.isfinite(v).any()}
+lr_col = cols.get('lr')                         # the SHARP panel's 2/lr, drawn even when lr is constant
 # a column constant over the whole range (momentum 0.9 throughout, say) is not drawn; its value goes in the header
 const = {k: v[np.isfinite(v)][-1] for k, v in cols.items()
          if not args.constants and k != 'loss' and np.ptp(v[np.isfinite(v)]) == 0}
@@ -396,7 +400,7 @@ def _fmt_step(s):
 
 # ── layout ────────────────────────────────────────────────────────────────────
 
-KNOWN = {'loss', 'grad', 'lr', 'mom', 'dff_mean', 'dff_std', 'dff_max'}
+KNOWN = {'loss', 'grad', 'g1', 'lr', 'mom', 'dff_mean', 'dff_std', 'dff_max'}
 _data_cols = [k for k in cols if re.match(r'(ex|ep|tok)_', k)]
 _other = [k for k in cols if k not in KNOWN and k not in _data_cols]
 _train = {c.split(':')[0] for c in d['mix'].split(',') if c}    # the corpora the run trains on now
@@ -538,13 +542,18 @@ if 'distance' in axes:
 if 'optimizer' in axes:
     ax = axes['optimizer']
     hs = []
+    if 'g1' in cols:                    # the last update's norm at each STEP line (grad averages --monitor updates)
+        hs += ax.plot(step, cols['g1'], '.', color='#ffb74d', markersize=1.5, alpha=0.4, label='g1 (last update)')
     if 'grad' in cols:
         ax.plot(step, cols['grad'], '.', color='y', markersize=1, alpha=0.3)    # a point cloud, as tau and beta
         rx, ry = roll(step, cols['grad'], args.smooth)
         hs += ax.plot(rx, ry, '-', color='y', linewidth=1.0, alpha=0.8, label='grad')
-        top = ylim_top(cols['grad'], 'grad')
+    ga = [cols[k] for k in ('grad', 'g1') if k in cols]   # the range covers both (old logs have no g1)
+    if ga:
+        ga = np.concatenate(ga)
+        top = ylim_top(ga, 'grad')
         if top:                         # room below the curve (35 % of its span), so the lower-right legend is clear
-            g = cols['grad'][np.isfinite(cols['grad'])]
+            g = ga[np.isfinite(ga)]
             lo = float(np.percentile(g, 1))
             ax.set_ylim(lo - 0.35 * (top - lo), top)   # not from 0: a STEP grad is a mean over --monitor updates
     style(ax, 'grad norm', 'y')
@@ -761,14 +770,24 @@ if 'sharp' in axes:                             # the raw probe: the sharpness l
     s, lam = sh[:, 0], sh[:, 1]
     hs = ax.plot(s, lam, '.-', color='#ff8a65', markersize=4, linewidth=0.9, alpha=0.85, label='lam')
     v = list(lam[np.isfinite(lam)])
-    if 'lr' in cols:                            # the momentum-0 SGD edge: lam above it is past the stability limit
-        lr = cols['lr']
+    if lr_col is not None:                      # the momentum-0 SGD edge: lam above it is past the stability limit
+        lr = lr_col
         ok = np.isfinite(lr) & (lr > 0)
         if ok.any():
-            hs += ax.plot(step[ok], 2 / lr[ok], '-', color='#ce93d8', linewidth=1.1, alpha=0.85, label='2/lr')
+            hs += ax.plot(step[ok], 2 / lr[ok], '-', color='#ffffff', linewidth=1.0, alpha=0.5, label='2/lr',
+                          zorder=4)             # above the lam points, which would otherwise hide it
             v.append(2 / lr[ok][-1])            # its current level sets the range (a warmup from 0 runs off the top)
     if v:
-        ax.set_ylim(0, max(v) * 1.25)           # headroom for the legend
+        if args.outliers:                       # everything, spikes included
+            top = max(v) * 1.25                 # headroom for the legend
+        else:                                   # a fixed top: isolated probe spikes (8e13 from a failed probe) are cut off
+            fin = lam[np.isfinite(lam)]
+            top = args.lam_max
+            hidden = int((fin > top).sum())
+            if hidden:
+                print(f'lam: {hidden}/{fin.size} probes above the SHARP axis top {top:.4g} '
+                      f'(max {fin.max():.4g}; --outliers shows them)')
+        ax.set_ylim(0, top)
     style(ax, 'lam', '#ff8a65')
     ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=len(hs))
     ax.set_title('SHARP: lam, the top Hessian eigenvalue of one training window\'s loss (the sharpness; '

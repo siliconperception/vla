@@ -10455,6 +10455,8 @@ try:
             for n, a in carr.items():
                 v = torch.stack(a[-args.monitor:]).float().cpu().numpy()
                 line += f' loss_{n} {np.nanmean(v) if np.isfinite(v).any() else float("nan"):6.3f}'
+            if garr:                 # g1: the last update's grad norm (grad is the mean of the last --monitor
+                line += f' g1 {garr[-1]:.6f}'   # updates'); last on the line, so readers by position are unaffected
             _emit(line)
             if _tok_buf:
                 t = torch.stack(list(_tok_buf)).tolist()
