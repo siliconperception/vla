@@ -321,6 +321,12 @@ parser.add_argument('--cd_delta_first', default=False, action=argparse.BooleanOp
 parser.add_argument('--cd_no_cat', default=False, action=argparse.BooleanOptionalAction,
                     help='--convdelta: no ctx_cat; the RMS-normalized token grid goes straight to cd_G, cd_P '
                          '(needs the input width = --c_context)')
+parser.add_argument('--cd_vec', default=False, action=argparse.BooleanOptionalAction,
+                    help='--convdelta: each block reads and writes one token vector [C] instead of the feature map: '
+                         'the vector is replicated over the S x S grid, the block runs on that map (convs, memories), '
+                         'and its output is the grid average. The vector is the residual stream; no ctx_cat (the '
+                         'RMS-normalized token embedding goes in as it is: needs the embedding width = --c_context, '
+                         '--cd_no_gp, --lm text only); the decoder reads the last block\'s vector (--dec_pool)')
 parser.add_argument('--cd_no_gp', default=False, action=argparse.BooleanOptionalAction,
                     help='--convdelta: no per-position scale and shift (cd_G, cd_P) on the input grid')
 parser.add_argument('--cd_mem_res', default=False, action=argparse.BooleanOptionalAction,
@@ -863,6 +869,13 @@ parser.add_argument('--sharp', default=0, type=int, metavar='N',
                          'weights, buffers and RNG are restored after; costs up to --sharp_iters (+1) forward+backward '
                          'windows (fb on the line), on the GPU')
 parser.add_argument('--sharp_iters', default=20, type=int, help='--sharp: the most Lanczos iterations')
+parser.add_argument('--sharp_windows', default=1, type=int, metavar='K',
+                    help='--sharp: each Hessian-vector product averaged over the last K training windows (K x the '
+                         'cost; their start states held on the CPU), the sharpness of K x --batch rows x --bptt '
+                         'tokens instead of one window; a probe waits until K windows have run')
+parser.add_argument('--sharp_iters0', default=0, type=int,
+                    help='--sharp: the most Lanczos iterations for a cold probe (no warm start vector: the first '
+                         'probe, the one --sharp_auto sets the lr from); 0 = --sharp_iters')
 parser.add_argument('--sharp_min_iters', default=4, type=int, help='--sharp: the fewest Lanczos iterations')
 parser.add_argument('--sharp_tol', default=2e-3, type=float,
                     help='--sharp: stop once the top Ritz value moves by less than this share in an iteration')
@@ -1201,7 +1214,7 @@ _ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer'
               'layers', 'write_gate', 'convdelta', 'cd_heads', 'cd_dim', 'cd_taps', 'lm', 'grid_hist', 'grid_spiral', 'grid_rings',
               'cd_convs', 'cd_fw', 'cd_fw_kernel', 'cd_fw_dk', 'cd_neg', 'cd_band', 'cd_gamma', 'cd_stem', 'cd_delta_first', 'grid_conv1d', 'cd_recur',
               'cd_no_res', 'cd_no_cat', 'cd_no_gp', 'cd_mem_res', 'cd_mix_out', 'cd_mix_ch', 'cd_no_bn', 'cd_tau',
-              'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil', 'cd_act', 'cd_tau_cap', 'dec_pool')
+              'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil', 'cd_act', 'cd_tau_cap', 'dec_pool', 'cd_vec')
 # architecture switches that can be loaded onto a trained model: when given on the command line,
 # the given value wins over the checkpoint's
 _ARCH_SWITCHES = ('cd_neg', 'cd_band', 'cd_gamma', 'cd_taps', 'grid_hist', 'grid_spiral', 'convdelta', 'cd_tau',
@@ -3212,8 +3225,9 @@ class VLAModel(nn.Module, _HubMixin):
                  convdelta=0, cd_heads=6, cd_dim=32, cd_taps=4, cd_chunk=64, grid_hist=0, grid_spiral=False, grid_rings=False,
                  cd_convs=2, cd_fw=0, cd_fw_chunk=2, cd_fw_kernel=0, cd_fw_dk=64, cd_neg=False, cd_band=0.0, cd_gamma=False,
                  cd_stem=0, cd_delta_first=False, grid_conv1d=0,
-                 cd_recur=False, cd_no_res=False, cd_no_cat=False, cd_no_gp=False, cd_mem_res=False, cd_mix_out=False, cd_mix_ch=0, cd_no_bn=False, cd_tau=None, cd_qkv_conv=None, cd_ceil=False, cd_act='relu'):
+                 cd_recur=False, cd_no_res=False, cd_no_cat=False, cd_no_gp=False, cd_mem_res=False, cd_mix_out=False, cd_mix_ch=0, cd_no_bn=False, cd_tau=None, cd_qkv_conv=None, cd_ceil=False, cd_act='relu', cd_vec=False):
         super().__init__()
+        self.cd_vec = bool(cd_vec)   # --cd_vec: the blocks pass one token vector, not the feature map
         from transformers import AutoModelForCausalLM
         repo = _TOKENIZERS[tokenizer]
         self.byte = tokenizer == 'byte'
@@ -3279,6 +3293,13 @@ class VLAModel(nn.Module, _HubMixin):
         self.att_width = self.c_text if attn else 0
         widths = self.in_widths + ([self.att_width] if attn else []) + [n_hidden] * self.K
         n_tok_extra = self.streams - 1
+        if self.cd_vec:              # --cd_vec: the token vector goes in as it is (no ctx_cat)
+            if not convdelta or not cd_no_gp or self.streams != 1 or len(widths) != 1 or widths[0] != c_context \
+                    or grid_hist or grid_conv1d or cd_stem or not dec_pool:
+                raise SystemExit(f'--cd_vec needs --convdelta, --cd_no_gp, --dec_pool, one text stream (--lm, no media), '
+                                 f'no --grid_hist/--grid_conv1d/--cd_stem, and the embedding width {sum(widths)} '
+                                 f'= --c_context {c_context}')
+            cd_no_cat = True
         if cd_no_cat:                # --cd_no_cat: the input grid as it is
             if not convdelta or sum(widths) != c_context:
                 raise SystemExit(f'--cd_no_cat needs --convdelta and input width {sum(widths)} = --c_context')
@@ -3800,17 +3821,28 @@ class VLAModel(nn.Module, _HubMixin):
             else:
                 x = self._pre(x)
         x = x.view(B, T, self.c_context, self.S, self.S)
+        if self.cd_vec:              # the token vector (the input grid is it, replicated)
+            x = x[..., 0, 0]
         for blk in self.cd:
             st = dff[:, off:off + blk.state_ch]
             off += blk.state_ch
             if self.cd_ckpt and torch.is_grad_enabled():
                 x, st = torch.utils.checkpoint.checkpoint(
-                    blk.seq, x, st, reset, self.cd_chunk, use_reentrant=False,
+                    self._blk_seq, blk, x, st, reset, use_reentrant=False,
                     context_fn=lambda: (contextlib.nullcontext(), self._bn_hold()))
             else:
-                x, st = blk.seq(x, st, reset, self.cd_chunk)
+                x, st = self._blk_seq(blk, x, st, reset)
             sts.append(st)
+        if self.cd_vec:              # [B, T, C] -> [B*T, C, 1, 1], a one-cell grid for the decoder
+            return x.flatten(0, 1)[:, :, None, None], torch.cat(sts, 1)
         return self.linout(x.flatten(0, 1)), torch.cat(sts, 1)
+
+    def _blk_seq(self, blk, x, st, reset):
+        """One block over a window; --cd_vec: x [B, T, C] replicated over the grid in, the grid average out."""
+        if not self.cd_vec:
+            return blk.seq(x, st, reset, self.cd_chunk)
+        y, st = blk.seq(x[..., None, None].expand(*x.shape, self.S, self.S), st, reset, self.cd_chunk)
+        return y.mean((3, 4)), st
 
     def step(self, idx, dff, img=None, aud=None):
         """One token for every row: -> (new state, layer output). No detach."""
@@ -3821,6 +3853,14 @@ class VLAModel(nn.Module, _HubMixin):
             else:
                 x, sts, off = self._cd_in(idx, img, aud), [], 0
             x = self._pre(x)
+            if self.cd_vec:          # --cd_vec: one vector between blocks, replicated in, grid-averaged out
+                v = x[:, :, 0, 0]
+                for blk in self.cd:
+                    y, st = blk.step(v[:, :, None, None].expand(-1, -1, self.S, self.S), dff[:, off:off + blk.state_ch])
+                    off += blk.state_ch
+                    sts.append(st)
+                    v = y.mean((2, 3))
+                return torch.cat(sts, 1), v[:, :, None, None]
             for blk in self.cd:
                 x, st = blk.step(x, dff[:, off:off + blk.state_ch])
                 off += blk.state_ch
@@ -4882,6 +4922,7 @@ model = VLAModel(S=args.context, n_hidden=args.n_hidden, c_context=args.c_contex
                  cd_fw_kernel=args.cd_fw_kernel, cd_fw_dk=args.cd_fw_dk, cd_neg=args.cd_neg, cd_band=args.cd_band, cd_gamma=args.cd_gamma,
                  cd_stem=args.cd_stem, cd_delta_first=args.cd_delta_first,
                  grid_conv1d=args.grid_conv1d, cd_recur=args.cd_recur, cd_no_res=args.cd_no_res, cd_no_cat=args.cd_no_cat, cd_no_gp=args.cd_no_gp, cd_mem_res=args.cd_mem_res, cd_mix_out=args.cd_mix_out, cd_mix_ch=args.cd_mix_ch, cd_no_bn=args.cd_no_bn, cd_chunk=args.cd_chunk, cd_tau=args.cd_tau, cd_qkv_conv=args.cd_qkv_conv, cd_ceil=args.cd_ceil, cd_act=args.cd_act,
+                 cd_vec=args.cd_vec,
                  up_windows=[float(w) for w in str(args.up_ema).split(',') if w.strip()] if args.up_ema else None)
 if _loaded_ckpt is not None:
     _sd = _upgrade_state_dict(_loaded_ckpt['state_dict'])
@@ -5156,6 +5197,11 @@ def _model_graph(model):
                                 'per-channel scale of RMS(x), residual add (no FIFO)'),
                             inp=r['inp'], out=r['inp'],
                             tr=b.tconv.numel() + (b.gz.numel() if b.gz is not None else 0), fr=0))
+        if mb and mb.group(2) == 'mix.0' and getattr(model, 'cd_vec', False):   # --cd_vec: the block's vector in
+            C = r['inp'].split('x')[0]
+            out.append(dict(name=f'cd.{mb.group(1)} (replicate)' + (' <- (token vector)' if mb.group(1) == '0'
+                                                                    else f' <- cd.{int(mb.group(1)) - 1} vector'),
+                            op=f'the vector replicated 1x1 -> {S}x{S}', inp=C, out=r['inp'], tr=0, fr=0))
         if mb and mb.group(2) == 'out':          # ... and its memories, read before out
             b = cd[int(mb.group(1))]
             mem = (f'{b.H} heads of {b.d}x{b.d} per position: S = a S (I - b k k^T) + b v k^T, '
@@ -5253,7 +5299,9 @@ def _model_graph(model):
                      op=r['op'] + {'attn.k': age,
                                    'attn.entry': ' of (token grid), linout',
                                    }.get(r['name'], ''))
-        if r['name'] == 'text_dec.lmhead' and model.text_dec.proj is None:     # --dec_pool: no module to list
+        if r['name'] == 'text_dec.lmhead' and getattr(model, 'cd_vec', False):   # --cd_vec: the last vector as it is
+            pass
+        elif r['name'] == 'text_dec.lmhead' and model.text_dec.proj is None:   # --dec_pool: no module to list
             C = model.text_dec.lmhead.in_features
             out.append(dict(name='text_dec (grid average)', op=f'mean over the {S}x{S} grid (--dec_pool, no weights; '
                             '<NUL> logit masked off)', inp=f'{C}x{S}x{S}', out=f'{C}', tr=0, fr=0))
@@ -5268,9 +5316,18 @@ def _model_graph(model):
         if r['name'] == 'attn.out':
             out.append(dict(name='(recall grid)', op=f'RMSnorm, replicate 1x1 -> {S}x{S}', inp=r['out'],
                             out=f'{r["out"]}x{S}x{S}', tr=0, fr=0))
-        if r['name'] == 'tok_embed':
+        if r['name'] == 'tok_embed' and getattr(model, 'cd_vec', False):   # --cd_vec: no grid until the blocks
+            out.append(dict(name='(token vector)', op='RMSnorm', inp=r['out'], out=r['out'], tr=0, fr=0))
+        elif r['name'] == 'tok_embed':
             out.append(dict(name='(token grid)', op=f'RMSnorm, replicate 1x1 -> {S}x{S}',
                             inp=r['out'], out=f'{r["out"]}x{S}x{S}', tr=0, fr=0))
+        mo = re.match(r'cd\.(\d+)\.out$', r['name']) if getattr(model, 'cd_vec', False) else None
+        if mo:                                   # --cd_vec: the block's vector out
+            C = r['out'].split('x')[0]
+            out.append(dict(name=f'cd.{mo.group(1)} (grid average) -> ' +
+                            ('text_dec' if int(mo.group(1)) == len(model.cd) - 1 else f'cd.{int(mo.group(1)) + 1}'),
+                            op=f'mean over the {S}x{S} grid of the block output (vector in + convs + memory read, '
+                               f'residual adds)', inp=r['out'], out=C, tr=0, fr=0))
         m = re.match(r'up\.(\d+)\.linout$', r['name'])
         if m:
             L = int(m.group(1)) + 2
@@ -8998,6 +9055,7 @@ def _dw_tick(step):
 
 
 _sharp_last = None
+_sharp_wins = collections.deque()       # --sharp_windows: the last K windows (X, Y, R on the device, start on the CPU)
 _sharp_vec = None                       # --sharp_warm: the last probe's top Ritz vector (CPU)
 
 
@@ -9021,6 +9079,12 @@ def _sgd_limit():
 def _sharp_probe(step, Xb, Yb, Rb, start):
     """--sharp: the top Hessian eigenvalue of this window's training loss (see --sharp), a SHARP line."""
     global _sharp_last, _sharp_vec
+    if args.sharp and args.sharp_windows > 1:   # --sharp_windows: keep the last K windows
+        _sharp_wins.append((Xb, Yb, Rb, start.detach().to('cpu', copy=True)))
+        while len(_sharp_wins) > args.sharp_windows:
+            _sharp_wins.popleft()
+        if len(_sharp_wins) < args.sharp_windows:
+            return                      # (no probe until K windows have run)
     if not args.sharp or (_sharp_last is not None and step // args.sharp == _sharp_last // args.sharp):
         return                          # the first window, then the first after each multiple of N
     _sharp_last = step
@@ -9063,12 +9127,18 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
         if args.bn_frozen:
             for m in _bn_layers:
                 m.eval()
-        o = model.seq_forward(Xb, Rb, start)[0]
-        o = o.view(Xb.shape[0], args.bptt, *o.shape[1:])
-        tl = [torch.utils.checkpoint.checkpoint(_cd_losses, o[:, a:a + _CD_SLICE], Yb[:, a:a + _CD_SLICE],
-                                                use_reentrant=False)[0] for a in range(0, args.bptt, _CD_SLICE)]
-        g = torch.autograd.grad(torch.cat(tl).mean(), ps, allow_unused=True)
-        return [torch.zeros_like(w) if x is None else x.detach().float() for w, x in zip(w0, g)]
+        wins = list(_sharp_wins) if args.sharp_windows > 1 else [(Xb, Yb, Rb, start)]
+        acc = None
+        for X_, Y_, R_, s_ in wins:     # --sharp_windows: the mean gradient over the windows
+            o = model.seq_forward(X_, R_, s_.to(X_.device))[0]
+            o = o.view(X_.shape[0], args.bptt, *o.shape[1:])
+            tl = [torch.utils.checkpoint.checkpoint(_cd_losses, o[:, a:a + _CD_SLICE], Y_[:, a:a + _CD_SLICE],
+                                                    use_reentrant=False)[0] for a in range(0, args.bptt, _CD_SLICE)]
+            g = torch.autograd.grad(torch.cat(tl).mean(), ps, allow_unused=True)
+            del o, tl
+            g = [torch.zeros_like(w) if x is None else x.detach().float() / len(wins) for w, x in zip(w0, g)]
+            acc = g if acc is None else [a_ + b_ for a_, b_ in zip(acc, g)]
+        return acc
 
     lam, hist, nfb, warm, top = float('nan'), [], 0, False, ''
     global _dead_mute
@@ -9089,7 +9159,8 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
             vp, al, be, Q = None, [], [], []
             g0 = grad_at(v, 0.0) if args.sharp_fd == 'forward' else None
             nfb += g0 is not None
-            for it in range(args.sharp_iters):    # Lanczos (no reorthogonalization: the top Ritz value is sound)
+            iters = args.sharp_iters if warm or not args.sharp_iters0 else args.sharp_iters0   # a cold start converges slower
+            for it in range(iters):    # Lanczos (no reorthogonalization: the top Ritz value is sound)
                 with torch.no_grad():
                     c = eps / max(math.sqrt(dot([k * x for k, x in zip(sc, v)], [k * x for k, x in zip(sc, v)])), 1e-30)
                 gp = grad_at(v, c)
@@ -9143,7 +9214,9 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
         del w0, sc
     conv = abs(hist[-1] - hist[-2]) / max(abs(hist[-1]), 1e-30) if len(hist) > 1 else float('nan')
     lim = _sgd_limit()
-    _emit(f'SHARP step {step:10} iters {len(hist)} fb {nfb}{" pre" if pre else ""}{f" dead {dead[0] / dead[1]:.0%}" if dead[1] else ""}{" warm" if warm else ""} | lam {lam:9.4f} | 2/lr {lim / lr0 if lr0 else float('inf'):9.4f} | eta*lam '
+    if not warm:                     # a cold probe (the one --sharp_auto sets the lr from): the whole Ritz path
+        _emit(f'SHARPPATH step {step:10} iters {len(hist)} | ' + ' '.join(f'{x:.5g}' for x in hist))
+    _emit(f'SHARP step {step:10} iters {len(hist)} fb {nfb}{f" win {args.sharp_windows}" if args.sharp_windows > 1 else ""}{" pre" if pre else ""}{f" dead {dead[0] / dead[1]:.0%}" if dead[1] else ""}{" warm" if warm else ""} | lam {lam:9.4f} | 2/lr {lim / lr0 if lr0 else float('inf'):9.4f} | eta*lam '
           f'{lr0 * lam:7.4f} limit {lim:.2f} | conv {conv:.1e} | path ' +
           ' '.join(f'{x:.3g}' for x in hist[::max(1, len(hist) // 5)]) + f' | wall {time.time() - t0:.0f}s'
           + top + _sharp_steer(step, lr0, lam))

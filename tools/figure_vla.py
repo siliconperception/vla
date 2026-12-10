@@ -1,6 +1,6 @@
 """Draw docs/figures/vla_<model>.svg: one clock tick of a VLA model, 16:9 (1920 x 1080).
 
-usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760] [--out OUT]
+usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760|v761|v765] [--out OUT]
 
 v498: recurrent CNN + two order-2 Legendre memories (4096, 64 ticks) + copy + recall attention, never
 reset. v499: no registers, the recall attention's ring is the whole state, reset at each example.
@@ -55,12 +55,17 @@ v752: v739 with no text decoder weights (--dec_pool: the last block's output ave
 straight to the frozen lm_head; the <NUL> logit masked off), the lr ramped to 2 / lam0 (--sharp_auto, lam0 the
 sharpness of the initial weights) over 50K steps, then steered by the sharpness.
 v760: v752's model trained on FineWeb-Edu, the lr ramped to 1 / lam0 over 100K steps, then held (--sharp_gain 0);
-drawn as v752 with the training caption changed."""
+drawn as v752 with the training caption changed.
+v761: v760's blocks on a 7x7 grid, 5 of them with 7 convs each (--convdelta 5 --cd_convs 7), passing one token
+vector [256] between blocks instead of the feature map (--cd_vec): each block replicates its input vector over the
+grid and returns the grid average of its output; no ctx_cat, the last block's vector straight to the frozen
+lm_head; trained as v760.
+v765: v761 on a 9x9 grid with 4 blocks of 9 convs each (--context 9 --convdelta 4 --cd_convs 9)."""
 import argparse
 import re
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760'))
+ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760', 'v761', 'v765'))
 ap.add_argument('--out', default=None)
 a = ap.parse_args()
 NAME = a.model                            # the title and file name
@@ -68,6 +73,12 @@ if a.model == 'v541':
     a.model = 'v540'                      # same model as v540
 if a.model in ('v594', 'v597'):
     a.model = 'v592'                      # same model as v592
+V765 = a.model == 'v765'                  # v761 on a 9x9 grid, 4 blocks of 9 convs
+if V765:
+    a.model = 'v761'
+V761 = a.model == 'v761'                  # v760 with one vector between 5 blocks of 7 convs, 7x7 grid
+if V761:
+    a.model = 'v760'
 V760 = a.model == 'v760'                  # v752's model, lr ramped to 1 / lam0 then held, FineWeb-Edu
 if V760:
     a.model = 'v752'
@@ -620,7 +631,9 @@ def draw_v536():
     NT = a.model in ('v564', 'v569', 'v579', 'v583', 'v592')   # no time conv at all, blocks of 7 convs, every document reset
     if NT:
         NC = (5 if V646 else 3) if V2 else 7
-    NB = 7 if DF or R9 or V2 else 3 if NT else 6   # --convdelta: blocks
+    if V761:
+        NC = 9 if V765 else 7
+    NB = (4 if V765 else 5) if V761 else 7 if DF or R9 or V2 else 3 if NT else 6   # --convdelta: blocks
     CC = 256 if DF or R9 or V2 else 384   # --c_context
     text(30, 38, f'VLA {NAME} — one clock tick (40 ms): a ConvDelta language model, {NB} blocks of per-tick convs, '
          'each followed by a gated delta-rule memory per grid position' if R9 else
@@ -714,24 +727,65 @@ def draw_v536():
         text(100, CY - 6, 'text', 10, fill=COL['soft'])
         box(130, CY - 75, 150, 150, COL['frozen'], ['tok_embed (frozen)', 'pythia-31m 50304×256'], hatch=True)
         line([(280, CY), (318, CY)])
-        box(320, CY - 75, 40, 150, COL['rep'], ['RMS · replicate 1×1→7×7'], size=11, vertical=True)
-        text(385, CY + 18, '256×7×7', 10, fill=COL['soft'])
+        if V761:                          # --cd_vec: the token vector straight to block 1
+            box(320, CY - 75, 40, 150, COL['rep'], ['RMS'], size=11, vertical=True)
+            text(380, CY - 8, '256', 10, fill=COL['soft'])
+            line([(360, CY), (400, CY)])
+        else:
+            box(320, CY - 75, 40, 150, COL['rep'], ['RMS · replicate 1×1→7×7'], size=11, vertical=True)
+            text(385, CY + 18, '256×7×7', 10, fill=COL['soft'])
         PX = 410
-        line([(360, CY), (PX, CY)])
-        box(PX, CY - 120, 40, 240, COL['lin'], [f'ctx_cat 1×1 256 → {CC}'], size=11, vertical=True)
-        line([(PX + 40, CY), (470 if V2 else 480, CY)])
+        if not V761:
+            line([(360, CY), (PX, CY)])
+            box(PX, CY - 120, 40, 240, COL['lin'], [f'ctx_cat 1×1 256 → {CC}'], size=11, vertical=True)
+            line([(PX + 40, CY), (470 if V2 else 480, CY)])
     if R9:
         x0 = 440
         line([(400, CY), (x0, CY)])
     elif V2:                              # no G, P: ctx_cat straight into the blocks
-        x0 = 470
+        x0 = 400 if V761 else 470
     else:
         box(480, CY - 120, 44, 240, COL['gate'], ['per position: × G + P'], size=11, vertical=True)
         x0 = 560
         line([(524, CY), (x0, CY)])
-    BW, GAP = (96, 8) if DF else (134, 12) if R9 or V2 else (220, 20) if NT else (100, 20)
+    BW, GAP = (96, 8) if DF else (196 + 11 * (NC - 7), 24) if V761 else (134, 12) if R9 or V2 else (220, 20) if NT else (100, 20)
     for i in range(NB):                                   # the blocks
         bx = x0 + i * (BW + GAP)
+        if V761:                                          # copy, 7 convs + 1x1 with a skip, memory, grid mean
+            out.append(f'<rect x="{bx}" y="{CY - 140}" width="{BW}" height="280" rx="8" fill="#f5f9ff" '
+                       f'stroke="{COL["ink"]}" stroke-width="1.4"/>')
+            text(bx + BW / 2, CY - 150, f'block {i + 1}', 12, weight='bold')
+            box(bx + 6, CY - 50, 12, 100, COL['rep'], rx=1)            # the vector copied over the grid
+            text(bx + 12, CY - 58, 'copy', 9, fill=COL['soft'])
+            line([(bx + 18, CY), (bx + 30, CY)], arrow=False)
+            dot(bx + 26, CY)
+            for j in range(NC):
+                box(bx + 30 + 11 * j, CY - 50, 8, 100, COL['cnn'], rx=1)
+            d = 11 * (NC - 7)                             # the extra convs push the rest right
+            box(bx + 30 + 11 * NC, CY - 50, 7, 100, COL['lin'], rx=1)
+            line([(bx + 37 + 11 * NC, CY), (bx + d + 120, CY)])
+            out.append(f'<circle cx="{bx + d + 128}" cy="{CY}" r="8" fill="#ffffff" stroke="{COL["ink"]}" '
+                       f'stroke-width="1.2"/>')
+            text(bx + d + 128, CY + 4, '+', 12, weight='bold')
+            line([(bx + 26, CY), (bx + 26, CY - 68), (bx + d + 128, CY - 68), (bx + d + 128, CY - 10)])
+            line([(bx + d + 136, CY), (bx + d + 146, CY)])
+            out.append(f'<circle cx="{bx + d + 157}" cy="{CY}" r="11" fill="{COL["lmu"]}" stroke="{COL["ink"]}" '
+                       f'stroke-width="1.2"/>')
+            text(bx + d + 157, CY + 4, 'Δ', 11, weight='bold')
+            out.append(f'<rect x="{bx + d + 142}" y="{CY + 62}" width="30" height="26" fill="#ffffff" '
+                       f'stroke="{COL["ink"]}" stroke-width="1.2"/>')
+            text(bx + d + 157, CY + 80, 'S', 11, weight='bold')
+            line([(bx + d + 154, CY + 11), (bx + d + 154, CY + 62)])
+            line([(bx + d + 161, CY + 62), (bx + d + 161, CY + 13)], dash=True, color='#757575')
+            line([(bx + d + 168, CY), (bx + d + 176, CY)])
+            box(bx + d + 176, CY - 50, 12, 100, COL['dec'], rx=1)          # the grid mean back to a vector
+            text(bx + d + 182, CY - 58, 'mean', 9, fill=COL['soft'])
+            line([(bx + d + 188, CY), (bx + BW + GAP, CY)])
+            if i < NB - 1:
+                text(bx + BW + GAP / 2, CY + 16, '256', 9, fill=COL['soft'])
+            text(bx + 70 + d // 2, CY + 72, f'{NC} × conv, 1×1', 9.5, fill=COL['soft'])
+            text(bx + BW / 2, CY + 118, '49×12×24×24', 9, fill=COL['soft'])
+            continue
         if V2:                                            # 3 convs and a 1x1 with a skip, then the memory and its add
             out.append(f'<rect x="{bx}" y="{CY - 140}" width="{BW}" height="280" rx="8" fill="#f5f9ff" '
                        f'stroke="{COL["ink"]}" stroke-width="1.4"/>')
@@ -853,6 +907,8 @@ def draw_v536():
     text(x0 + NB * (BW + GAP) / 2 - GAP / 2, CY + 172, ('each block: delta-rule memory Δ with its state S → '
          f'{NC} × (conv 3×3 + BN + ReLU)' if DF else f'each block: {NC} × (conv 3×3 + BN + ReLU) → '
          '1×1 conv → u, then x′ = u + (delta-rule memory Δ read)' if MO else
+         f'each block: x = its input vector v copied to every grid position, u = x + 1×1({NC} × (conv 3×3 + BN + ReLU)), '
+         'x′ = u + (delta-rule memory Δ read), v′ = mean of x′ over the grid' if V761 else
          f'each block: u = x + 1×1({NC} × (conv 3×3 + BN + ReLU)), then x′ = u + (delta-rule memory Δ read)' if V2 else f'each block: {NC} × (conv 3×3 + BN + ReLU) → u, '
          'then x′ = u + (delta-rule memory Δ read)' if R9 else '') or (('each block:' if NT else 'each block: scaled RMS(x) added →' if NF else
          'each block: causal time conv (4 ticks) →') + f' {NC} × (conv 3×3 + BN + '
@@ -873,12 +929,15 @@ def draw_v536():
     text(BX + 4, CY - 10, 'o', 13, anchor='start', weight='bold')
     DX = BX + 30
     line([(BX, CY), (DX, CY)])
-    text(DX + (74 if V646 else 62), CY - (60 if V646 else 42), 'text_dec', 12, weight='bold')
+    if not V761:                                           # (--cd_vec: no decoder stage)
+        text(DX + (74 if V646 else 62), CY - (60 if V646 else 42), 'text_dec', 12, weight='bold')
     xx = DX
     labs = ('3×3 9→7 · ReLU', '3×3 7→5 · ReLU', '3×3 5→3 · ReLU', '3×3 3→1') if V646 else ('3×3 7→5', '3×3 5→3', '3×3 3→1')
     dst, bw_ = (38, 28) if V646 else (50, 32)
     if V752:                                               # --dec_pool: one weightless average, same footprint
         labs, dst, bw_ = ('mean over 9×9 → 256 (no weights)',), 152, 134
+    if V761:                                               # --cd_vec: the last block's vector goes to lmhead
+        labs, xx = (), DX + 18
     for j, lab in enumerate(labs):
         box(xx, CY - 50 if V646 else CY - 34, bw_, 100 if V646 else 68, COL['dec'],
             ['mean over 9×9 → 256', 'no weights'] if V752 else [lab], size=10 if not V752 else 11, vertical=not V752)
@@ -962,14 +1021,22 @@ def draw_v536():
                                             '2 … 16,384 ticks' if V2 else ''),
          13, anchor='start', fill='#424242')
     CYb = 330
-    text(40, CYb - 10, 'x', 14, anchor='start', weight='bold')
-    text(40, CYb + 20, 'from below', 10, anchor='start', fill=COL['soft'])
-    line([(60, CYb), (110, CYb)], arrow=False)
+    if V761:                              # --cd_vec: the vector in, copied over the grid
+        text(30, CYb - 10, 'v', 14, anchor='start', weight='bold')
+        text(30, CYb + 20, '256', 10, anchor='start', fill=COL['soft'])
+        line([(44, CYb), (62, CYb)])
+        box(62, CYb - 60, 30, 120, COL['rep'], ['copy → 7×7'], size=10, vertical=True)
+        text(30, CYb - 72, 'x = v at every position', 10, anchor='start', fill=COL['soft'])
+        line([(92, CYb), (110, CYb)], arrow=False)
+    else:
+        text(40, CYb - 10, 'x', 14, anchor='start', weight='bold')
+        text(40, CYb + 20, 'from below', 10, anchor='start', fill=COL['soft'])
+        line([(60, CYb), (110, CYb)], arrow=False)
     dot(110, CYb)
     if DF:                                # the memory first: x goes straight to the projections
         pass
     elif NT:                              # no time conv: x goes straight to the convs
-        cx_, st_ = (140, 66) if MO else (150, 72)
+        cx_, st_ = (140, 66) if MO else (132, 48) if V765 else (132, 58) if V761 else (150, 72)
         for j in range(NC):
             line([(110 if not j else cx_ - st_ + 40, CYb), (cx_, CYb)])
             box(cx_, CYb - 80, 40, 160, COL['cnn'], ['conv 3×3 · BN · ReLU'], size=11, vertical=True)
@@ -1053,9 +1120,14 @@ def draw_v536():
         line([(AX + 50, CYb), (AX + 50, CYb + 110), (1720, CYb + 110), (1720, CYb + 18)])
         text((AX + 1720) / 2 + 25, CYb + 128, 'spatial mixing, per tick', 10.5, fill=COL['soft'])
         line([(1736, CYb), (1880, CYb)])
+    elif V761:                            # --cd_vec: the grid mean, the vector to the next block
+        line([(AX + 16, CYb), (1756, CYb)])
+        box(1756, CYb - 60, 34, 120, COL['dec'], ['mean 7×7'], size=10, vertical=True)
+        line([(1790, CYb), (1880, CYb)])
     else:
         line([(AX + 16, CYb), (1880, CYb)])
-    text(1880, CYb - 12, 'x′ to the next block', 12, anchor='end', weight='bold')
+    text(1880, CYb - 72 if V761 else CYb - 12, 'v′ (256) to the next block' if V761 else 'x′ to the next block', 12,
+         anchor='end', weight='bold')
 
     pr = (('q', 'query', 490, True), ('k', 'key', 550, True), ('v', 'value', 610, False),
           ('β', 'σ(·) (1 + tanh(·)): 0 … 2' if NF else 'write strength σ(·)', 670, False),
@@ -1201,6 +1273,29 @@ def draw_v536():
         if V760:                          # the ramp peak 1 / lam0, then the lr held
             out[:] = [o.replace('SGD, lr ramped to 2/λ₀ then steered by the sharpness',
                                 'SGD, lr ramped to 1/λ₀ then held') for o in out]
+    if V761:                              # 7x7 grid, 5 blocks, one vector between them
+        out[:] = [o.replace('9×9', '7×7').replace('81×12×24×24', '49×12×24×24')
+                  .replace('81 × 12 × 24×24 = 559,872', '49 × 12 × 24×24 = 338,688')
+                  .replace('each of the 81 positions', 'each of the 49 positions').replace('81 × 12 small', '49 × 12 small')
+                  .replace('23.52M trainable · fixed state 5,388,768 values', '22.65M trainable · fixed state 2,328,480 values')
+                  .replace('input: this token, copied to every grid position', 'input: this token, one 256-vector between blocks')
+                  .replace('x: 256×7×7 per tick', "x: the block's input vector copied to 256×7×7 per tick")
+                  .replace('text decoder: the mean over the 7×7 grid, no weights',
+                           "mean over the 7×7 grid → a 256-vector (each block's output; the last one to lmhead)")
+                  .replace('RMS norm · replicate 1×1 → 7×7', "RMS norm (the token) · copy of a block's input vector to 7×7")
+                  .replace("conv 1×1 (linear): ctx_cat, and after each block's convs", "conv 1×1 (linear): after each block's convs")
+                  .replace('a ConvDelta language model, 5 blocks of residual per-tick convs, each followed by a gated '
+                           'delta-rule memory per grid position',
+                           'a ConvDelta language model, 5 blocks passing one token vector (copy to 7×7 → convs → Δ → mean)')
+                  for o in out]
+    if V765:                              # back to the 9x9 grid, 4 blocks of 9 convs
+        out[:] = [o.replace('7×7', '9×9').replace('49×12×24×24', '81×12×24×24')
+                  .replace('49 × 12 × 24×24 = 338,688', '81 × 12 × 24×24 = 559,872')
+                  .replace('each of the 49 positions', 'each of the 81 positions').replace('49 × 12 small', '81 × 12 small')
+                  .replace('22.65M trainable · fixed state 2,328,480 values', '22.84M trainable · fixed state 3,079,296 values')
+                  .replace('4 blocks of residual per-tick convs, each followed by a gated delta-rule memory per grid position',
+                           '4 blocks passing one token vector (copy to 9×9 → convs → Δ → mean)')
+                  for o in out]
     open(a.out or f'docs/figures/vla_{NAME}.svg', 'w').write('\n'.join(out))
 
 

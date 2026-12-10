@@ -145,6 +145,39 @@ def _noise(k):
     return k in _ARG_NOISE or k.startswith(_ARG_NOISE_PREFIX)
 
 
+def _vla_defaults():
+    """{dest: repr(default)} for vla.py's arguments, read from its add_argument calls (not imported).
+    A flag added to vla.py after a run's earlier launch is absent from that launch's ARGS; at its default
+    it reproduces the old behaviour, so it is not a change. Defaults that are not literals are left out."""
+    import ast
+    fn = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'vla.py')
+    try:
+        tree = ast.parse(open(fn).read())
+    except (OSError, SyntaxError):
+        return {}
+    out = {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and getattr(node.func, 'attr', '') == 'add_argument'):
+            continue
+        names = [a.value for a in node.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+        kw = {k.arg: k.value for k in node.keywords}
+        dest = kw['dest'].value if isinstance(kw.get('dest'), ast.Constant) else next(
+            (s[2:].replace('-', '_') for s in names if s.startswith('--')), None)
+        if dest is None:
+            continue
+        act = kw['action'].value if isinstance(kw.get('action'), ast.Constant) else None
+        if 'default' in kw:
+            try:
+                out[dest] = repr(ast.literal_eval(kw['default']))
+            except ValueError:
+                pass
+        elif act in ('store_true', 'store_false'):
+            out[dest] = repr(act == 'store_false')
+        else:
+            out[dest] = 'None'
+    return out
+
+
 def parselog(fn):
     rows, steps, walls = [], [], []
     ev, evw, evb, gs, eg = {}, {}, {}, [], {}
@@ -256,12 +289,13 @@ def parselog(fn):
                 keys.append(k)
     cols = {k: np.array([r.get(k, np.nan) for r in rows], dtype=float)[args.head:] for k in keys}
     restarts = []                               # (step, ['arg old→new', ...])
+    defaults = _vla_defaults()                  # a flag new since the earlier launch, at its default: no change
     for j, (s, b) in enumerate(starts):
         changed = []
         a = starts[j - 1][1] if j else None
         if a is not None and b is not None:
             changed = [f'{k} {b[k].strip(chr(39))}' for k in b
-                       if not _noise(k) and a.get(k) != b[k]]
+                       if not _noise(k) and a.get(k, defaults.get(k)) != b[k]]
         if changed or args.all_restarts:        # a plain resume, or one that changed only evals or logging,
             restarts.append((s, changed))       # does not change the training: not drawn
     return dict(step=np.array(steps, dtype=float)[args.head:], wall=np.array(walls)[args.head:],
