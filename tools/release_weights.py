@@ -1,7 +1,8 @@
 #!/usr/bin/env python
 """Weights release: publish a checkpoint of the current full release's run to Hugging Face, nothing else.
 
-Hugging Face is the authority on everything that depends on the weights: model.safetensors, vla_args.json,
+Hugging Face is the authority on everything that depends on the weights: model.safetensors, config.json (and its
+older name vla_args.json, kept for vla.py before config.json),
 metrics.json (every weight-dependent number, read live by the github.io page), the card README.md rendered from
 the template model_card.md.in, train.png / train.svg (tools/chart.py's default view of the whole run), train.log
 and samples.md (every generated sample in full). GitHub is not touched; it changes only at a full release, by
@@ -10,6 +11,7 @@ architecture figure).
 
   python tools/release_weights.py --ckpt COPY_OF_RUN_CHECKPOINT --log log/exp.<run> --out DIR            # dry run
   python tools/release_weights.py ... --push        # gate, upload, squash the history, verify, roll back on failure
+  python tools/release_weights.py --meta_only --out DIR [--push]   # the published files + config.json, fresh card
 
 vla.py --release_every_h H runs this detached (nice, CPU only) at checkpoint steps that have EVALBL and EVALSB.
 
@@ -38,8 +40,8 @@ PROMPTS = ['The colors of the rainbow are', 'The best way to learn a new languag
 CORPORA = {'fineweb': 'fineweb', 'fwedu': 'fwedu', 'babylmdev': 'babylmdev'}
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--ckpt', required=True, help='a COPY of the run checkpoint (never the live file)')
-ap.add_argument('--log', required=True, help='the run\'s training log')
+ap.add_argument('--ckpt', default=None, help='a COPY of the run checkpoint (never the live file)')
+ap.add_argument('--log', default=None, help='the run\'s training log')
 ap.add_argument('--out', required=True, help='the folder uploaded to Hugging Face (created)')
 ap.add_argument('--src', default=os.path.join(ROOT, 'tools', 'release'), help='release.json and the templates')
 ap.add_argument('--ema', default=300, type=int, help='running average to publish (--weight_ema time constant)')
@@ -62,8 +64,14 @@ ap.add_argument('--push', action='store_true', help='upload to Hugging Face (def
 ap.add_argument('--force', action='store_true', help='--push even if the primary score does not beat the published one '
                                                      '(the first push of a new version, a full release)')
 ap.add_argument('--no_verify', action='store_true', help='--push: skip the --pretrained eval round trip')
+ap.add_argument('--meta_only', action='store_true',
+                help='no new weights: take the files now on Hugging Face, add config.json (the hub-download counter '
+                     'counts requests for it; vla.py --pretrained reads it) and re-render the card from the published '
+                     'metrics.json and the current template; --push uploads, squashes and verifies (no --ckpt, --log)')
 ap.add_argument('--keep', action='store_true', help='keep the checkpoint copy and the frozen checkpoint')
 a = ap.parse_args()
+if not a.meta_only and not (a.ckpt and a.log):
+    ap.error('--ckpt and --log are required (except with --meta_only)')
 
 rel = json.load(open(os.path.join(a.src, 'release.json')))
 PRIMARY = rel.get('primary', 'fineweb')
@@ -109,6 +117,60 @@ def published():
 
 
 cur = published()
+
+
+def push_verified(msg, step_, nats):
+    """Upload a.out, squash, check that --pretrained reproduces nats on PRIMARY, else restore the previous files."""
+    from huggingface_hub import HfApi, snapshot_download
+    if not os.path.exists(a.token_file):
+        sys.exit(f'no token file {a.token_file}')
+    if os.stat(a.token_file).st_mode & 0o077:
+        sys.exit(f'{a.token_file} is readable by others: chmod 600 it')
+    api = HfApi(token=open(a.token_file).read().strip())
+    backup = os.path.join(work, 'previous')
+    if cur is not None:
+        snapshot_download(REPO, local_dir=backup, token=api.token)
+        log(f'saved the published files (step {cur.get("step")}) in {backup}')
+    api.upload_folder(repo_id=REPO, folder_path=a.out, ignore_patterns=['.work/*', '.work', '.cache/*', '.cache'],
+                      commit_message=msg)
+    api.super_squash_history(repo_id=REPO)
+    log(f'uploaded to https://huggingface.co/{REPO} and squashed the history')
+    if not a.no_verify:
+        vj = os.path.join(work, 'verify.json')
+        run(VLA + ['--pretrained', REPO, '--eval', '--device', 'cpu', '--eval_corpora', PRIMARY, '--eval_docs', '100',
+                   '--eval_json', vj, '--log', os.path.join(work, 'verify.log')])
+        got = round(json.load(open(vj))['results'][PRIMARY]['clean'], 6)
+        ok = got == nats
+        log(f'verify: --pretrained {PRIMARY} {got} {"==" if ok else "!="} metrics.json {nats}')
+        if not ok:
+            if os.path.isdir(backup):
+                api.upload_folder(repo_id=REPO, folder_path=backup, ignore_patterns=['.cache/*', '.cache'],
+                                  commit_message=f'roll back: step {step_} did not verify')
+                api.super_squash_history(repo_id=REPO)
+                log('ROLLED BACK to the previous files')
+            sys.exit('VERIFY FAILED: the published weights do not reproduce metrics.json')
+    shutil.rmtree(backup, ignore_errors=True)
+    log('published')
+
+
+if a.meta_only:                                             # the published files, plus config.json and a fresh card
+    if cur is None:
+        sys.exit('--meta_only: nothing is published yet')
+    from huggingface_hub import snapshot_download
+    snapshot_download(REPO, local_dir=a.out, ignore_patterns=['.gitattributes'])
+    shutil.rmtree(os.path.join(a.out, '.cache'), ignore_errors=True)
+    cfg, old = os.path.join(a.out, 'config.json'), os.path.join(a.out, 'vla_args.json')
+    if not os.path.exists(cfg):
+        shutil.copy(old, cfg)                               # vla_args.json stays: older vla.py reads it
+    subprocess.run([a.python, os.path.join(HERE, 'release_docs.py'), 'card', '--src', a.src, '--metrics',
+                    os.path.join(a.out, 'metrics.json'), '--out', os.path.join(a.out, 'README.md')], check=True)
+    log(f'staged {sorted(x for x in os.listdir(a.out) if not x.startswith("."))} in {a.out}')
+    if not a.push:
+        log('dry run: nothing uploaded (--push to publish)')
+        raise SystemExit(0)
+    push_verified(f'{cur["version"]} weights at step {cur["step"]}: config.json', cur['step'],
+                  cur['scores'][PRIMARY]['nats'])
+    raise SystemExit(0)
 
 
 def tidy():
@@ -370,33 +432,4 @@ if not a.force:
         log(f'not published: {PRIMARY} {m["scores"][PRIMARY]["nats"]} does not beat the published {prev} '
             f'(step {cur["step"]})')
         raise SystemExit(0)
-if not os.path.exists(a.token_file):
-    sys.exit(f'no token file {a.token_file}')
-if os.stat(a.token_file).st_mode & 0o077:
-    sys.exit(f'{a.token_file} is readable by others: chmod 600 it')
-from huggingface_hub import HfApi, snapshot_download  # noqa: E402
-api = HfApi(token=open(a.token_file).read().strip())
-backup = os.path.join(work, 'previous')
-if cur is not None:                                         # what to restore if the new upload does not verify
-    snapshot_download(REPO, local_dir=backup, token=api.token)
-    log(f'saved the published files (step {cur.get("step")}) in {backup}')
-api.upload_folder(repo_id=REPO, folder_path=a.out, ignore_patterns=['.work/*', '.work'],
-                  commit_message=f'{rel["version"]} weights at step {step}')
-api.super_squash_history(repo_id=REPO)
-log(f'uploaded to https://huggingface.co/{REPO} and squashed the history')
-if not a.no_verify:
-    vj = os.path.join(work, 'verify.json')
-    run(VLA + ['--pretrained', REPO, '--eval', '--device', 'cpu', '--eval_corpora', PRIMARY, '--eval_docs', '100',
-               '--eval_json', vj, '--log', os.path.join(work, 'verify.log')])
-    got = round(json.load(open(vj))['results'][PRIMARY]['clean'], 6)
-    ok = got == m['scores'][PRIMARY]['nats']
-    log(f'verify: --pretrained {PRIMARY} {got} {"==" if ok else "!="} metrics.json {m["scores"][PRIMARY]["nats"]}')
-    if not ok:
-        if os.path.isdir(backup):
-            api.upload_folder(repo_id=REPO, folder_path=backup, ignore_patterns=['.cache/*', '.cache'],
-                              commit_message=f'roll back: step {step} did not verify')
-            api.super_squash_history(repo_id=REPO)
-            log('ROLLED BACK to the previous files')
-        sys.exit('VERIFY FAILED: the published weights do not reproduce metrics.json')
-shutil.rmtree(backup, ignore_errors=True)
-log('published')
+push_verified(f'{rel["version"]} weights at step {step}', step, m['scores'][PRIMARY]['nats'])

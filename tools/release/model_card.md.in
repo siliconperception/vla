@@ -58,7 +58,7 @@ done
 python vla.py --pretrained --generate --n 400 --prompt "" --seed 1 --device cuda    # from nothing (<NUL> alone)
 ```
 
-`--pretrained` downloads `model.safetensors` and `vla_args.json` (the settings the weights were trained with)
+`--pretrained` downloads `model.safetensors` and `config.json` (the settings the weights were trained with)
 and restores both. The weights are not a `transformers` model; load them through `vla.py`. This repository
 holds only the current weights: each update replaces the weights, this card, `metrics.json` (every number on this
 card, machine-readable), `samples.md` (every sample in full), `train.png` / `train.svg` and `train.log`, and earlier

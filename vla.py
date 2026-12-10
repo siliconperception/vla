@@ -1277,7 +1277,8 @@ _ckpt_sharpctl = None
 _start_exs = 0
 _start_toks = 0
 _start_exs_by = {}            # corpus -> examples trained, for the STEP ex_/ep_ columns
-_HUB_ARGS = 'vla_args.json'  # --push: the checkpoint's saved_args, step and examples beside model.safetensors
+_HUB_ARGS = 'config.json'    # --push: the checkpoint's saved_args, step and examples beside model.safetensors (the
+_HUB_ARGS_OLD = 'vla_args.json'  # Hub counts downloads by requests for config.json; the old name is written too)
 
 
 def _hub_checkpoint(repo, revision=None):
@@ -1288,7 +1289,10 @@ def _hub_checkpoint(repo, revision=None):
     else:
         from huggingface_hub import hf_hub_download
         get = lambda f: hf_hub_download(repo, f, revision=revision)
-    meta = json.load(open(get(_HUB_ARGS)))
+    try:
+        meta = json.load(open(get(_HUB_ARGS)))
+    except Exception:                                    # a repo or revision from before config.json
+        meta = json.load(open(get(_HUB_ARGS_OLD)))
     return dict(meta, state_dict=load_file(get('model.safetensors')))
 
 
@@ -5595,9 +5599,10 @@ if args.push:
     print(f'saving {args.load or args.pretrained} to {local}/ ...')
     save_file({k: v.detach().cpu().clone().contiguous() for k, v in model.state_dict().items()},
               os.path.join(local, 'model.safetensors'))     # clone: the decoders share one lm_head
-    with open(os.path.join(local, _HUB_ARGS), 'w') as f:
-        json.dump({k: _loaded_ckpt.get(k) for k in ('saved_args', 'step', 'examples', 'examples_by')},
-                  f, indent=1, default=str)
+    for fn in (_HUB_ARGS, _HUB_ARGS_OLD):               # the old name for vla.py from before config.json
+        with open(os.path.join(local, fn), 'w') as f:
+            json.dump({k: _loaded_ckpt.get(k) for k in ('saved_args', 'step', 'examples', 'examples_by')},
+                      f, indent=1, default=str)
     if args.card:
         shutil.copy(args.card, os.path.join(local, 'README.md'))
     if args.hub_repo != '-':
