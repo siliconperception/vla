@@ -199,8 +199,9 @@ _TOKENIZERS = {
     'pythia160m': 'EleutherAI/pythia-160m',      # hidden 768, vocab 50304
     'tiny8m':     'roneneldan/TinyStories-8M',   # hidden 256, vocab 50257 (tied embed/head)
     'byte':       None,                          # UTF-8 bytes: vocab 256, own embed/head (trained)
+    'words':      None,                          # --word_vocab words + bytes: own tied embed/head (trained)
 }
-_BYTE_WIDTH = 256           # --tokenizer byte: the embedding / lm_head width
+_BYTE_WIDTH = 256           # --tokenizer byte / words: the embedding / lm_head width
 
 
 class HFTokenizer:
@@ -227,6 +228,83 @@ class ByteTokenizer:
     def __len__(self): return 256
     def encode(self, text): return list(text.encode('utf-8'))
     def decode(self, ids):  return bytes(int(i) & 255 for i in ids).decode('utf-8', errors='replace')
+
+
+class WordTokenizer:
+    """--tokenizer words: whole words from a list (--word_vocab , tools/word_vocab.py: the words people know by an age,
+    from an age-of-acquisition study), every other character as its UTF-8 bytes. Lossless. Ids: 0..255 the bytes, 256
+    <cap> (the next word starts with a capital), 257 <nosp> (the next word has no space before it: a word token
+    is ' word'), then the clitics ('s 't 're 've 'll 'd 'm n't, with ' and ’, written right after the word before:
+    don't = do n't, can't = can 't), then the words. A word is a token when it is in the list, lowercase or
+    capitalized (The = <cap> the); otherwise it is spelled in bytes, its space too."""
+
+    CAP, NOSP = 256, 257
+    _PAT = re.compile(r"( ?)([A-Za-z]+)|(['’](?:s|t|re|ve|ll|d|m))(?![A-Za-z])|([^A-Za-z'’ ]+|.)", re.S)
+
+    def __init__(self, path):
+        if not os.path.isabs(path):
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
+        d = json.load(open(path))
+        self.clitics, self.words = list(d['clitics']), list(d['words'])
+        self.c0 = 258
+        self.w0 = self.c0 + len(self.clitics)
+        self.cid = {c: self.c0 + i for i, c in enumerate(self.clitics)}
+        self.wid = {w: self.w0 + i for i, w in enumerate(self.words)}
+        self.vocab_size = self.w0 + len(self.words)
+        self.tok = self                         # (len(model.tok.tok): the ids the tokenizer uses)
+        self.path = path
+
+    def __len__(self): return self.vocab_size
+
+    def _word(self, sp, w):
+        """A word (with its space sp) as ids, None when it is not a token."""
+        k = w.lower()
+        i = self.wid.get(k)
+        if i is None or not (w == k or w == k[0].upper() + k[1:]):
+            return None
+        return ([] if sp else [self.NOSP]) + ([self.CAP] if w != k else []) + [i]
+
+    def encode(self, text):
+        out, pos, n = [], 0, len(text)
+        while pos < n:
+            m = self._PAT.match(text, pos)
+            pos = m.end()
+            if m.group(2):
+                sp, w = m.group(1), m.group(2)
+                if w[-1] in 'nN' and len(w) > 1 and text[pos:pos + 2] in ("'t", '’t') and \
+                        not text[pos + 2:pos + 3].isalpha():
+                    ids = self._word(sp, w[:-1])     # do n't (is n't, ...); can't = can 't
+                    if ids is not None and w[-1] == 'n':
+                        out += ids + [self.cid['n' + text[pos] + 't']]
+                        pos += 2
+                        continue
+                ids = self._word(sp, w)
+                out += ids if ids is not None else list((sp + w).encode('utf-8'))
+            elif m.group(3):
+                out.append(self.cid[m.group(3)])
+            else:
+                out += list(m.group(4).encode('utf-8'))
+        return out
+
+    def decode(self, ids):
+        out, cap, nosp = bytearray(), False, False
+        for i in ids:
+            i = int(i)
+            if i < 256:
+                out.append(i)
+            elif i == self.CAP:
+                cap = True
+                continue
+            elif i == self.NOSP:
+                nosp = True
+                continue
+            elif i < self.w0:
+                out += self.clitics[i - self.c0].encode('utf-8')
+            elif i < self.vocab_size:
+                w = self.words[i - self.w0]
+                out += (('' if nosp else ' ') + (w[0].upper() + w[1:] if cap else w)).encode('utf-8')
+            cap = nosp = False
+        return out.decode('utf-8', errors='replace')
 
 
 _tokenizer = None           # bound to model.tok once the model is built
@@ -494,7 +572,13 @@ parser.add_argument('--linout_kernel', default=1, type=int, metavar='K',
                          'way back into the registers; 0: no linout (needs --n_hidden = --c_context); restored by --load')
 parser.add_argument('--tokenizer',  default='pythia31m', choices=sorted(_TOKENIZERS),
                     help='borrowed vocabulary, token embedding and lm_head (frozen); byte: UTF-8 bytes, '
-                         'vocab 256, with a trainable embedding and lm_head of width 256 (from scratch)')
+                         'vocab 256, with a trainable embedding and lm_head of width 256 (from scratch); words: '
+                         'the --word_vocab words as whole tokens, everything else as bytes, one trainable embedding '
+                         'of width 256 tied to the lm_head (from scratch)')
+parser.add_argument('--word_vocab', default=None, metavar='FILE',
+                    help='--tokenizer words: the word list (tools/word_vocab.py), e.g. tools/vocab/aoa10w.json: '
+                         'the 22,910 words with a rated age of acquisition <= 10 (Kuperman et al. 2012), '
+                         'vocab 23,184; tools/vocab/aoa8w.json: <= 8, vocab 12,537')
 parser.add_argument('--ctx_ema',    default='256,64,16,4,1', metavar='W1,W2,...',
                     help='register windows in tokens, slowest first: register k blends at '
                          'rate 1/W_k toward the layer output minus registers 1..k-1, so with a '
@@ -1220,7 +1304,7 @@ _ONESHOT = (args.generate or args.eval or args.vis or args.push or args.free_run
 
 # ── checkpoint ────────────────────────────────────────────────────────────────
 
-_ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer', 'ctx_ema',
+_ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer', 'word_vocab', 'ctx_ema',
               'ctx_read_norm', 'dec_tree_kernels', 'dec_width', 'bn_momentum', 'init',
               'image_encoder', 'audio_encoder', 'streams', 'linout_kernel', 'learn_win',
               'learn_regs', 'lmu', 'attn', 'attn_ch', 'attn_heads', 'attn_dim', 'attn_age', 'read_rmsnorm',
@@ -1230,7 +1314,7 @@ _ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer'
               'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil', 'cd_act', 'cd_tau_cap', 'dec_pool', 'cd_vec')
 # architecture switches that can be loaded onto a trained model: when given on the command line,
 # the given value wins over the checkpoint's
-_ARCH_SWITCHES = ('cd_neg', 'cd_band', 'cd_gamma', 'cd_taps', 'grid_hist', 'grid_spiral', 'convdelta', 'cd_tau',
+_ARCH_SWITCHES = ('word_vocab', 'cd_neg', 'cd_band', 'cd_gamma', 'cd_taps', 'grid_hist', 'grid_spiral', 'convdelta', 'cd_tau',
                   'cd_qkv_conv', 'dec_tree_kernels', 'dec_relu', 'dec_bn', 'cd_tau_cap')
 
 
@@ -3233,7 +3317,7 @@ class VLAModel(nn.Module, _HubMixin):
     """
 
     def __init__(self, S=8, n_hidden=512, c_context=384, depth=8, kernel=3,
-                 tokenizer='pythia31m', windows=(256, 64, 16, 4, 1), read_norm=1.0,
+                 tokenizer='pythia31m', word_vocab=None, windows=(256, 64, 16, 4, 1), read_norm=1.0,
                  dec_kernels=(3, 3, 3), dec_width=256, dec_relu=False, dec_bn=False, dec_pool=False, bn_momentum=0.1, init='zero',
                  image_encoder='none', audio_encoder='none', nul_head=False, streams=1,
                  text_nul=False, surprise=None, linout_kernel=1, learn_win=False,
@@ -3248,7 +3332,8 @@ class VLAModel(nn.Module, _HubMixin):
         from transformers import AutoModelForCausalLM
         repo = _TOKENIZERS[tokenizer]
         self.byte = tokenizer == 'byte'
-        lm = None if self.byte else AutoModelForCausalLM.from_pretrained(repo, dtype=torch.float32)
+        self.own = self.byte or tokenizer == 'words'        # its own embedding and lm_head, trained
+        lm = None if self.own else AutoModelForCausalLM.from_pretrained(repo, dtype=torch.float32)
         self.S, self.n_hidden, self.c_context = S, n_hidden, c_context
         self._windows = [float(w) for w in windows]
         self.learn = []              # --learn_win: indices of the learned windows
@@ -3270,6 +3355,15 @@ class VLAModel(nn.Module, _HubMixin):
             nn.init.normal_(self.tok_embed.weight, std=0.02)
             byte_head = nn.Linear(self.c_text, self.vocab, bias=False)
             nn.init.normal_(byte_head.weight, std=0.02)
+        elif self.own:               # --tokenizer words: words + bytes, one embedding tied to the lm_head
+            if not word_vocab:
+                raise SystemExit('--tokenizer words needs --word_vocab FILE (tools/word_vocab.py)')
+            self.tok = WordTokenizer(word_vocab)
+            self.vocab, self.c_text = self.tok.vocab_size, _BYTE_WIDTH
+            self.tok_embed = nn.Embedding(self.vocab, self.c_text)
+            nn.init.normal_(self.tok_embed.weight, std=0.02)
+            byte_head = nn.Linear(self.c_text, self.vocab, bias=False)
+            byte_head.weight = self.tok_embed.weight                    # tied: logits = h . E
         else:
             self.vocab, self.c_text = lm.config.vocab_size, lm.config.hidden_size
             self.tok = HFTokenizer(repo, self.vocab)
@@ -3278,7 +3372,7 @@ class VLAModel(nn.Module, _HubMixin):
         self.streams = int(streams)
         self.nul_id = len(self.tok.tok) if (nul_head or self.streams == 3) and \
             len(self.tok.tok) < self.vocab else None
-        lmhead = byte_head if self.byte else lm.get_output_embeddings()   # frozen (byte: trained), shared
+        lmhead = byte_head if self.own else lm.get_output_embeddings()   # frozen (byte, words: trained), shared
         # streams 3: the text stream never says <NUL> (but --fifo3: text_nul); voice and image do
         self.text_dec = TextDecoder(n_hidden, S, list(dec_kernels), dec_width, lmhead,
                                     nul_id=None if self.streams == 3 and not text_nul
@@ -3510,8 +3604,8 @@ class VLAModel(nn.Module, _HubMixin):
         return a
 
     def pretrained_params(self):
-        """The borrowed embedding and lm_head, deduplicated (tiny8m ties them); none for byte."""
-        if self.byte:
+        """The borrowed embedding and lm_head, deduplicated (tiny8m ties them); none for byte, words."""
+        if self.own:
             return []
         seen, out = set(), []
         for m in (self.tok_embed, self.text_dec.lmhead):
@@ -4917,7 +5011,7 @@ def _corpus_size(name):
 # ── build / load the model ────────────────────────────────────────────────────
 
 model = VLAModel(S=args.context, n_hidden=args.n_hidden, c_context=args.c_context,
-                 depth=args.depth, kernel=args.kernel, tokenizer=args.tokenizer,
+                 depth=args.depth, kernel=args.kernel, tokenizer=args.tokenizer, word_vocab=args.word_vocab,
                  windows=[float(w) for w in str(args.ctx_ema).split(',') if w.strip()],
                  read_norm=args.ctx_read_norm,
                  dec_kernels=[int(k) for k in str(args.dec_tree_kernels).split(',') if k.strip()],
@@ -4941,8 +5035,37 @@ model = VLAModel(S=args.context, n_hidden=args.n_hidden, c_context=args.c_contex
                  grid_conv1d=args.grid_conv1d, cd_recur=args.cd_recur, cd_no_res=args.cd_no_res, cd_no_cat=args.cd_no_cat, cd_no_gp=args.cd_no_gp, cd_mem_res=args.cd_mem_res, cd_mix_out=args.cd_mix_out, cd_mix_ch=args.cd_mix_ch, cd_no_bn=args.cd_no_bn, cd_chunk=args.cd_chunk, cd_tau=args.cd_tau, cd_qkv_conv=args.cd_qkv_conv, cd_ceil=args.cd_ceil, cd_act=args.cd_act,
                  cd_vec=args.cd_vec,
                  up_windows=[float(w) for w in str(args.up_ema).split(',') if w.strip()] if args.up_ema else None)
+_VOCAB_KEYS = ('tok_embed.weight', 'text_dec.lmhead.weight')
+
+
+def _grow_rows(v, cur):
+    """--word_vocab grown: the saved rows first, the new words' rows from cur (their fresh init)."""
+    if v.shape == cur.shape or v.dim() != 2 or v.shape[1:] != cur.shape[1:] or v.shape[0] > cur.shape[0]:
+        return v
+    out = cur.detach().clone()
+    out[:v.shape[0]] = v.to(out.device, out.dtype)
+    return out
+
+
+def _check_word_vocab(saved):
+    """--tokenizer words, --word_vocab changed on a resume: the saved list must be the start of the new one (the
+    same ids), e.g. aoa7w -> aoa10w (tools/word_vocab.py orders the words by age); its new words start fresh."""
+    old_p = saved.get('word_vocab')
+    if args.tokenizer != 'words' or not old_p or old_p == args.word_vocab:
+        return
+    old = WordTokenizer(old_p)
+    new = model.tok
+    if old.clitics != new.clitics or new.words[:len(old.words)] != old.words:
+        raise SystemExit(f'--word_vocab {args.word_vocab}: the checkpoint\'s {old_p} is not the start of it '
+                         '(the token ids would change)')
+    print(f'--word_vocab {args.word_vocab}: grown from {old_p}, {old.vocab_size:,} -> {new.vocab_size:,} tokens '
+          f'(the {new.vocab_size - old.vocab_size:,} new words start fresh)', flush=True)
+
+
 if _loaded_ckpt is not None:
     _sd = _upgrade_state_dict(_loaded_ckpt['state_dict'])
+    _check_word_vocab(_loaded_ckpt['saved_args'])
+    _sd = dict(_sd, **{k: _grow_rows(_sd[k], model.state_dict()[k]) for k in _VOCAB_KEYS if k in _sd})
     if model.cd is not None:     # --cd_taps fewer than saved: keep the time conv's first lags
         for _i, _b in enumerate(model.cd):
             _k = f'cd.{_i}.tconv'
@@ -5100,6 +5223,11 @@ _NUL_ID = model.nul_id
 _SIL = _NUL_ID if _NUL_ID is not None else -100
 _TV = None                   # --target_vocab: {ok, alpha, alns, enda} bool [V] on the device, sized at first use
 _TV_SRC = json.load(open(args.target_vocab)) if args.target_vocab else None
+_TV_TOK = (re.sub(r'\.json$', '', os.path.basename(args.word_vocab or '')) if args.tokenizer == 'words'
+           else None)               # a words tokenizer's sets name its vocabulary; pythia's name the HF repo
+if _TV_SRC and (_TV_SRC.get('tokenizer') if _TV_TOK else None) != _TV_TOK:
+    raise SystemExit(f'--target_vocab {args.target_vocab} holds ids of the tokenizer {_TV_SRC.get("tokenizer")}, '
+                     f'not --tokenizer {args.tokenizer} {args.word_vocab or ""}')
 if _TV_SRC:
     print(f'--target_vocab {args.target_vocab}: {_TV_SRC["words"]} words (AoA <= {_TV_SRC["max_aoa"]}), '
           f'{len(_TV_SRC["ok"])} scored tokens' + (', the training loss over them' if args.target_loss or args.target_softmax
@@ -9027,7 +9155,8 @@ for _T in [int(float(t)) for t in args.weight_ema.split(',') if t]:
     if _c is not None and set(_c) <= set(_live) and \
             all(any(n.startswith(f'cd.{i}.') for i in _cd_grown) or any(re.match(r_, n) for r_ in _new_names)
                 for n in set(_live) - set(_c)):
-        _wema[_T] = {n: (_c[n] if n in _c else _live[n].detach()).to(_live[n].device).clone() for n in _live}
+        _wema[_T] = {n: _grow_rows(_c[n] if n in _c else _live[n].detach(), _live[n]).to(_live[n].device).clone()
+                     for n in _live}
         print(f'--weight_ema: T={_T} average restored from the checkpoint' +
               (' (the new parameters from their start)' if set(_live) - set(_c) else ''), flush=True)
     else:
