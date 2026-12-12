@@ -23,7 +23,9 @@
 # Panels (each drawn only when the log has its data):
 #   restarts   a lane of labels: the arguments each restart changed (ARGS lines)
 #   loss       training loss (dots), EVAL clean / median, EVALW cold / warm, only for the corpora the run
-#              trains on (--mix of the latest ARGS); best EVAL starred and listed below the legend, last EVAL annotated
+#              trains on (--mix of the latest ARGS); best EVAL starred and listed below the legend, last EVAL annotated.
+#              A run that trains on a limited vocabulary (--target_softmax / --target_loss, vla.py) draws the
+#              EVALTV loss it trains on instead of EVAL clean: ce_okr (softmax over the allowed tokens) or ce_ok
 #   distance   EVALB loss by position in the document: near on the left axis, the rest right
 #   optimizer  grad (left), lr (right, linear; the momentum is in the header)
 #   state      dff_std and dff_mean (left, one shared scale), dff_max (right)
@@ -125,6 +127,8 @@ st_pat = re.compile(r'^STARTUP\s+step\s+(\d+)')
 dw_pat = re.compile(r'^DW\s+step\s+(\d+)\s+K\s+(\d+)\s+(.*)')
 sh_pat = re.compile(r'^SHARP\s+step\s+(\d+).*?\blam\s+' + _NUM + r'.*?2/lr\s+' + _NUM + r'.*?eta\*lam\s+' + _NUM
                     + r'\s+limit\s+' + _NUM + r'(?:.*?\|\s*lr\s+' + _NUM + r'\s+->\s+' + _NUM + r'(?:.*?\(target\s+' + _NUM + r')?)?')
+tv_pat = re.compile(r'^EVALTV\s+step\s+(\d+)\s+corpus\s+(\S+)\s+ok\s+' + _NUM + r'%\s+ce_ok\s+' + _NUM
+                    + r'\s+ce_okr\s+' + _NUM + r'\s+ce_rare\s+' + _NUM + r'\s+ce_all\s+' + _NUM)
 bl_pat = re.compile(r'^EVALBL\s+step\s+(\d+)\s+(\S+)\s+(\S+)\s+n\s+\d+\s+macro\s+' + _NUM + r'%(?:\s+chance\s+'
                     + _NUM + '%)?')
 sb_pat = re.compile(r'^EVALSB\s+step\s+(\d+)\s+(\S+)\s+(\S+)\s+n\s*\d+\s+acc\s+' + _NUM + r'%.*?chance\s+' + _NUM + '%')
@@ -137,7 +141,8 @@ _ARG_NOISE = {'seed', 'load', 'save', 'log', 'min_p', 'decay_start', 'mom_start'
               'prompt_tune_save', 'hub_repo', 'pretrained', 'revision', 'hub_tag', 'push',
               'private',
               # evals, generation and logging: they change what the log reports, not the weights
-              'eval', 'monitor', 'dead', 'dw', 'checkpoint', 'doc_log', 'gen_vis', 'sample_vis', 'fluency_target'}
+              'eval', 'monitor', 'dead', 'dw', 'checkpoint', 'doc_log', 'gen_vis', 'sample_vis', 'fluency_target',
+              'target_vocab'}                   # target_vocab alone adds EVALTV; --target_loss / _softmax train
 _ARG_NOISE_PREFIX = ('eval_', 'gen_', 'release_')     # release_: vla.py --release_every_h (automatic HF releases)
 
 
@@ -178,9 +183,17 @@ def _vla_defaults():
     return out
 
 
+def _tmode(a):
+    """The EVALTV column a limited-vocabulary run trains on: ce_okr (--target_softmax), ce_ok (--target_loss), or
+    None (the run trains on every token). The ARGS line is printed before --target_softmax sets target_loss."""
+    on = lambda k: a.get(k, 'False') == 'True'
+    return 'ce_okr' if on('target_softmax') else 'ce_ok' if on('target_loss') else None
+
+
 def parselog(fn):
     rows, steps, walls = [], [], []
     ev, evw, evb, gs, eg = {}, {}, {}, [], {}
+    tv = {}                                     # corpus -> [(step, ok %, ce_ok, ce_okr, ce_rare, ce_all)]
     dw = {}                                     # step -> (K, {group: (u, r, e)}); a resume repeats lines
     sh = {}                                     # step -> (lam, 2/lr, eta*lam, limit, lr from, lr to, target)
     bl = {}                                     # (weights, suite) -> {step: macro %}; a resume repeats lines
@@ -223,6 +236,10 @@ def parselog(fn):
             if m:
                 ev.setdefault(m.group(2), []).append(
                     (float(m.group(1)), float(m.group(3)), float(m.group(4)), float(m.group(5))))
+                continue
+            m = tv_pat.match(l)
+            if m:
+                tv.setdefault(m.group(2), []).append(tuple(float(v) for v in m.groups()[:1] + m.groups()[2:]))
                 continue
             m = evw_pat.match(l)
             if m:
@@ -303,7 +320,7 @@ def parselog(fn):
                 eg=eg, restarts=restarts, dw=dict(sorted(dw.items())),
                 sh=np.array([(k,) + v for k, v in sorted(sh.items())], dtype=float).reshape(-1, 8),
                 bl={k: np.array(sorted(v.items()), dtype=float).reshape(-1, 2) for k, v in bl.items()},
-                chance=chance, bench=bench, mix=(argsets[-1].get('mix', '') if argsets else '').strip("'"))
+                chance=chance, bench=bench, tv=tv, tmode=_tmode(argsets[-1] if argsets else {}), mix=(argsets[-1].get('mix', '') if argsets else '').strip("'"))
 
 
 print('loading', args.log)
@@ -405,6 +422,14 @@ def _arr(rows):
 
 
 ev = {k: _arr(v) for k, v in d['ev'].items()}
+# the loss curves: EVAL clean (and median), or for a limited-vocabulary run the EVALTV loss it trains on
+TVCOL = d['tmode'] if d['tmode'] and any(d['tv'].values()) else None
+if TVCOL:
+    _c = 2 if TVCOL == 'ce_ok' else 3
+    evl = {k: _arr([(r[0], r[_c], np.nan) for r in v]) for k, v in d['tv'].items()}
+else:
+    evl = ev
+EVL = f'EVALTV {TVCOL}' if TVCOL else 'EVAL'
 evw = {k: _arr(v) for k, v in d['evw'].items()}
 eg = {k: _arr(v) for k, v in d['eg'].items()}
 evb = {k: [(s, b) for s, b in v if x0 <= s <= x1] for k, v in d['evb'].items()}
@@ -524,13 +549,15 @@ if 'loss' in axes:
                     label=f'EVALW {k} warm')
             vals += list(a[:, 1]) + list(a[:, 2])
     bests = []                                      # best-EVAL labels, listed below the legend
-    for i, (k, a) in enumerate(sorted(ev.items())):
+    for i, (k, a) in enumerate(sorted(evl.items())):
         if not a.size or not _trained(k):
             continue
         c = EV_COLORS[i % 5]
-        ax.plot(a[:, 0], a[:, 1], 'o-', color=c, markersize=3, linewidth=1.0, label=f'EVAL {k}')
-        ax.plot(a[:, 0], a[:, 2], '-', color=c, linewidth=0.6, alpha=0.4, label=f'EVAL {k} median')
-        vals += list(a[:, 1]) + list(a[:, 2])
+        ax.plot(a[:, 0], a[:, 1], 'o-', color=c, markersize=3, linewidth=1.0, label=f'{EVL} {k}')
+        vals += list(a[:, 1])
+        if np.isfinite(a[:, 2]).any():
+            ax.plot(a[:, 0], a[:, 2], '-', color=c, linewidth=0.6, alpha=0.4, label=f'EVAL {k} median')
+            vals += list(a[:, 2])
         b = int(np.argmin(a[:, 1]))
         ax.plot(a[b, 0], a[b, 1], '*', color='#ffeb3b', markersize=11, zorder=5)
         tag = k.split('~', 1)[1] if '~' in k else 'live'
@@ -904,9 +931,9 @@ except (ValueError, IndexError):
     pass
 facts = []
 if _ev_main:
-    a = ev[_ev_main]
+    a = evl[_ev_main] if evl.get(_ev_main) is not None and evl[_ev_main].size else ev[_ev_main]
     b = int(np.argmin(a[:, 1]))
-    facts.append(f'EVAL {_ev_main} {a[-1, 1]:.4f} @ {_fmt_step(a[-1, 0])} (best {a[b, 1]:.4f} @ '
+    facts.append(f'{EVL if a is not ev[_ev_main] else "EVAL"} {_ev_main} {a[-1, 1]:.4f} @ {_fmt_step(a[-1, 0])} (best {a[b, 1]:.4f} @ '
                  f'{_fmt_step(a[b, 0])})')
     if _ev_main in evw and evw[_ev_main].size:
         a = evw[_ev_main]

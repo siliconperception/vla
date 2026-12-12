@@ -80,7 +80,7 @@ _SIL = None                  # --clock_hz: the target of a tick where nothing wa
 _EVAL_MINLEN = 512          # documents shorter than this (in tokens) are skipped ...
 _EVAL_MINLEN_SHORT = {'simplestories': 128}   # ... except on short-document corpora
 _EVAL_MAXLEN = 1024         # and each is clipped to this many
-_EVAL_BATCH = 400           # rows per eval forward chunk
+_EVAL_BATCH = 50           # rows per eval forward chunk (larger chunks of long documents ran out of GPU memory on a --convdelta model)
 _EVAL_THRESH = 20.0         # a document with ANY token above this many nats is "runaway"
 
 
@@ -247,6 +247,8 @@ def _truncate(prob):
     """--top_k: zero every word outside the K most likely; --min_p: zero every word below
     min_p x the most likely word's probability. Sampling is from the rest (torch.multinomial
     renormalizes); with both, a word must pass both."""
+    if args.target_softmax:      # --target_vocab: only the scored tokens
+        prob = prob * _tv_sets(prob.shape[-1], prob.device)['ok']
     if args.top_k and args.top_k < prob.shape[-1]:
         prob = prob * (prob >= prob.topk(args.top_k, dim=-1).values[..., -1:])
     if args.min_p:
@@ -1043,6 +1045,17 @@ parser.add_argument('--loss_norm', default=None, choices=('weight', 'words'),
                          '--nul_weight 1 the loss is the true likelihood and P(<NUL>) calibrated, '
                          'while a word gets the same step however many <NUL>s share the batch; '
                          'learned <NUL>s fade by themselves). Saved and restored unless given')
+parser.add_argument('--target_vocab', default=None,
+                    help='a tools/target_vocab.py file (the words of a limited vocabulary as token-id sets). The '
+                         'scored targets are whole known words, punctuation and <NUL> (every piece of a word outside '
+                         'the list, and of a known word longer than one token, is left out). Every corpus eval adds '
+                         'an EVALTV line: the loss split between the scored targets and the rest (any model; '
+                         'training is unchanged unless --target_loss)')
+parser.add_argument('--target_loss', default=False, action=argparse.BooleanOptionalAction,
+                    help='--target_vocab: the training loss counts only the scored targets (the inputs unchanged)')
+parser.add_argument('--target_softmax', default=False, action=argparse.BooleanOptionalAction,
+                    help='--target_vocab: the softmax (training loss and sampling) over the scored tokens only, '
+                         'a small-vocabulary model reading full-vocabulary text (implies --target_loss)')
 parser.add_argument('--inner_voice', default=None, action=argparse.BooleanOptionalAction,
                     help='--clock_hz without <NUL>: a tick with no caption token has no target '
                          '(no loss) and the model\'s own sampled token from it is the next '
@@ -5085,6 +5098,42 @@ if args.prompt_tune and model.cd is not None:
 _tokenizer = model.tok
 _NUL_ID = model.nul_id
 _SIL = _NUL_ID if _NUL_ID is not None else -100
+_TV = None                   # --target_vocab: {ok, alpha, alns, enda} bool [V] on the device, sized at first use
+_TV_SRC = json.load(open(args.target_vocab)) if args.target_vocab else None
+if _TV_SRC:
+    print(f'--target_vocab {args.target_vocab}: {_TV_SRC["words"]} words (AoA <= {_TV_SRC["max_aoa"]}), '
+          f'{len(_TV_SRC["ok"])} scored tokens' + (', the training loss over them' if args.target_loss or args.target_softmax
+                                                   else ', EVALTV only') + (', softmax over them' if args.target_softmax
+                                                                            else ''), flush=True)
+if (args.target_softmax or args.target_loss) and not _TV_SRC:
+    raise SystemExit('--target_loss / --target_softmax need --target_vocab')
+args.target_loss = bool(args.target_loss or args.target_softmax)
+
+
+def _tv_sets(V, dev):
+    """--target_vocab: the token-id sets as bool [V] tensors on dev (ok includes <NUL>)."""
+    global _TV
+    if _TV is None or _TV['ok'].shape[0] != V or _TV['ok'].device != torch.device(dev):
+        _TV = {}
+        for k in ('ok', 'alpha', 'alns', 'enda'):
+            m = torch.zeros(V, dtype=torch.bool)
+            ids = torch.tensor([i for i in _TV_SRC[k] if i < V], dtype=torch.long)
+            m[ids] = True
+            _TV[k] = m.to(dev)
+        if _NUL_ID is not None and _NUL_ID < V:
+            _TV['ok'][_NUL_ID] = True
+    return _TV
+
+
+def _tv_mask(X, Y, V, tail_cont=True):
+    """--target_vocab: which targets Y [B, T] (inputs X) are scored: an ok token that neither continues a word
+    (a no-space letters token after a token ending in a letter) nor starts a longer one (a letters token followed
+    by a no-space letters token). tail_cont: the target after the last one is unknown, assume a continuation."""
+    tv = _tv_sets(V, Y.device)
+    y, x = Y.clamp(0, V - 1), X.clamp(0, V - 1)
+    m = tv['ok'][y] & ~(tv['alns'][y] & tv['enda'][x]) & (Y >= 0)
+    nxt = torch.cat([tv['alns'][y[:, 1:]], torch.full_like(m[:, :1], tail_cont)], 1)
+    return m & ~(tv['alpha'][y] & nxt)
 
 
 def _grid_map_row(model, G, C):
@@ -6783,6 +6832,7 @@ def _score(step, corpus, docs, imgs=None, tag=None, clips=None, bands=True, free
     # EVALS: loss / count by tick kind (1 speech, 2 activity; --fifo3 by stream: 1 voice,
     # 2 image, 3 text)
     kce, kn = [0.0, 0.0, 0.0, 0.0], [0, 0, 0, 0]
+    tv = None                                # --target_vocab: EVALTV sums (GPU tensors)
     f3 = False                               # --fifo3 clips: three targets per tick
     with _EvalState(), torch.no_grad():
         c = 0
@@ -6800,6 +6850,12 @@ def _score(step, corpus, docs, imgs=None, tag=None, clips=None, bands=True, free
                 M = M & ~Mn
             if not f3:
                 M = M & (Y >= 0)             # --inner_voice: a silent tick (-100) has no target
+            TM = None                        # --target_vocab: the scored word targets (whole document known)
+            if _TV_SRC and not f3 and model.streams == 1:
+                TM = _tv_mask(X, Y, model.vocab, tail_cont=False) & M
+                if tv is None:
+                    tv = {k: torch.zeros((), device=X.device, dtype=torch.float64)
+                          for k in ('n_ok', 'ce_ok', 'ce_okr', 'n_rare', 'ce_rare')}
             own = None                       # --inner_voice: the token sampled at the last tick
             own3 = None                      # --streams 3: each stream's sample at the last tick
             bank = _bank(imgs[c:c + B], dev) if imgs is not None else None
@@ -6898,6 +6954,19 @@ def _score(step, corpus, docs, imgs=None, tag=None, clips=None, bands=True, free
                             own = torch.multinomial(_truncate(F.softmax(logits.float(), dim=-1)), 1,
                                                     generator=gen)[:, 0]
                         ce = F.cross_entropy(logits, Y[:, t], reduction='none')
+                    if TM is not None:       # EVALTV: full and scored-token softmax on scored targets, the rest
+                        tm, rm = TM[:, t], M[:, t] & ~TM[:, t]
+                        lg = logits.float()
+                        okm = _tv_sets(lg.shape[-1], lg.device)['ok']
+                        cer = ce.float() - (torch.logsumexp(lg, -1) - torch.logsumexp(
+                            lg.masked_fill(~okm, float('-inf')), -1))
+                        cec = torch.nan_to_num(ce.float(), nan=30.0, posinf=30.0).clamp(max=30)
+                        cer = torch.nan_to_num(cer, nan=30.0, posinf=30.0).clamp(max=30)
+                        tv['n_ok'] += tm.sum()
+                        tv['ce_ok'] += (cec * tm).sum()
+                        tv['ce_okr'] += (cer * tm).sum()
+                        tv['n_rare'] += rm.sum()
+                        tv['ce_rare'] += (cec * rm).sum()
                     # a diverged row is counted as runaway rather than poisoning the sums
                     ce = torch.where(torch.isfinite(ce), ce, torch.full_like(ce, 1e30))
                     if Mn is not None and model.streams == 1:
@@ -6951,6 +7020,19 @@ def _score(step, corpus, docs, imgs=None, tag=None, clips=None, bands=True, free
           f'median {float(np.median(per)):11.6f} runaway {100.0 * float(bad.mean()):6.2f}% '
           f'nrun {int(bad.sum()):4d} docs {len(per):5d} wall {time.time() - t0:7.1f}s '
           f'nats/char {npc:.4f}')
+    if tv is not None:
+        # EVALTV (--target_vocab): token means (each clamped to 30 nats) over every document. ok: the scored
+        # targets' share; ce_ok: their loss under the full softmax; ce_okr: under the softmax over the scored
+        # tokens (comparable across models whatever their softmax); rare: the other word targets
+        t_ = {k: float(v) for k, v in tv.items()}
+        n_ok, n_r = max(1.0, t_['n_ok']), max(1.0, t_['n_rare'])
+        r_ = dict(ok_pct=100 * t_['n_ok'] / max(1.0, t_['n_ok'] + t_['n_rare']), ce_ok=t_['ce_ok'] / n_ok,
+                  ce_okr=t_['ce_okr'] / n_ok, ce_rare=t_['ce_rare'] / n_r,
+                  ce_all=(t_['ce_ok'] + t_['ce_rare']) / max(1.0, t_['n_ok'] + t_['n_rare']))
+        _eval_results[f'{tag}~tv'] = r_
+        _emit(f'EVALTV step {step:10} corpus {tag:8} ok {r_["ok_pct"]:5.1f}% ce_ok {r_["ce_ok"]:.4f} '
+              f'ce_okr {r_["ce_okr"]:.4f} ce_rare {r_["ce_rare"]:.4f} ce_all {r_["ce_all"]:.4f} '
+              f'aoa {_TV_SRC["max_aoa"]:g}')
     if sum(kn):
         # EVALS: token-mean loss (each clamped to 30 nats) on speech words and on activity lines
         # (--fifo3: on each stream's words)
@@ -10037,7 +10119,14 @@ def _train_loss(logits, y):
                                  reduction='none').view(y.shape)
         wt = torch.where(y == _NUL_ID, args.nul_weight, 1.0) * (y != -100)
         return (ce_all * wt).sum() / _loss_den(wt, y), ce_all
+    if args.target_softmax:      # --target_vocab: the softmax over the scored tokens only
+        logits = logits.masked_fill(~_tv_sets(logits.shape[-1], logits.device)['ok'], float('-inf'))
     ce_all = F.cross_entropy(logits, y, reduction='none')
+    if args.target_loss:         # --target_vocab: the mean over the scored targets
+        if _NUL_ID is not None:
+            wt = torch.where(y == _NUL_ID, args.nul_weight, 1.0) * (y != -100)
+            return (ce_all * wt).sum() / _loss_den(wt, y), ce_all
+        return ce_all.sum() / (y != -100).sum().clamp(min=1), ce_all
     if args.inner_voice:
         return ce_all.sum() / (y != _SIL).sum().clamp(min=1), ce_all
     if _NUL_ID is not None:      # --clock_hz: <NUL> targets weigh --nul_weight
@@ -10346,6 +10435,8 @@ try:
             _cdb.append((x, y, flag & ~_continuous_row))
             if len(_cdb) == args.bptt:
                 Xb, Yb, Rb = (torch.stack([t[j] for t in _cdb], 1) for j in range(3))
+                if args.target_loss:     # --target_vocab: unscored targets out of the loss (ignored, -100)
+                    Yb = torch.where(_tv_mask(Xb, Yb, model.vocab), Yb, torch.full_like(Yb, -100))
                 model.cd_ckpt = bool(args.ckpt_ticks)
                 for _b in model.cd:      # --no-cd_scan_ckpt: only under the block checkpoint
                     _b.scan_ckpt = args.cd_scan_ckpt or not model.cd_ckpt
