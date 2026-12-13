@@ -236,12 +236,21 @@ class WordTokenizer:
     <cap> (the next word starts with a capital), 257 <nosp> (the next word has no space before it: a word token
     is ' word'), then the clitics ('s 't 're 've 'll 'd 'm n't, with ' and ’, written right after the word before:
     don't = do n't, can't = can 't), then the words. A word is a token when it is in the list, lowercase or
-    capitalized (The = <cap> the); otherwise it is spelled in bytes, its space too."""
+    capitalized (The = <cap> the); otherwise it is spelled in bytes, its space too.
 
-    CAP, NOSP = 256, 257
+    unk (--word_unk): closed, lossy. Only the words, <cap>, the clitics and the bytes . , ? ! and newline are written;
+    every word not in the list and every run of other characters (digits, other punctuation, other scripts) is one
+    placeholder, the byte SUB (0x1A, ASCII's substitute character); every word not in the list and every number (or
+    run of other-script letters) is a placeholder, a run of them one; other punctuation and symbols (" ( ) - : ;) are
+    dropped; spaces are implied (a word is ' word', <nosp> is never written), a run of newlines is one, a clitic
+    after a placeholder goes with it. Decoded: _ for SUB."""
+
+    CAP, NOSP, SUB = 256, 257, 0x1A
+    _BASIC = frozenset('.,?!')
     _PAT = re.compile(r"( ?)([A-Za-z]+)|(['’](?:s|t|re|ve|ll|d|m))(?![A-Za-z])|([^A-Za-z'’ ]+|.)", re.S)
 
-    def __init__(self, path):
+    def __init__(self, path, unk=False):
+        self.unk = bool(unk)
         if not os.path.isabs(path):
             path = os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
         d = json.load(open(path))
@@ -262,9 +271,16 @@ class WordTokenizer:
         i = self.wid.get(k)
         if i is None or not (w == k or w == k[0].upper() + k[1:]):
             return None
-        return ([] if sp else [self.NOSP]) + ([self.CAP] if w != k else []) + [i]
+        return ([] if sp or self.unk else [self.NOSP]) + ([self.CAP] if w != k else []) + [i]
+
+    def _put(self, out, i):
+        """unk: append i, a placeholder or newline only when it does not repeat the one before."""
+        if not (i in (self.SUB, 10) and out and out[-1] == i):
+            out.append(i)
 
     def encode(self, text):
+        if self.unk:
+            return self._encode_unk(text)
         out, pos, n = [], 0, len(text)
         while pos < n:
             m = self._PAT.match(text, pos)
@@ -286,7 +302,44 @@ class WordTokenizer:
                 out += list(m.group(4).encode('utf-8'))
         return out
 
+    def _encode_unk(self, text):
+        out, pos, n = [], 0, len(text)
+        while pos < n:
+            m = self._PAT.match(text, pos)
+            pos = m.end()
+            if m.group(2):
+                sp, w = m.group(1), m.group(2)
+                if w[-1] == 'n' and len(w) > 1 and text[pos:pos + 2] in ("'t", '’t') and \
+                        not text[pos + 2:pos + 3].isalpha():
+                    ids = self._word(sp, w[:-1])     # do n't
+                    if ids is not None:
+                        out += ids + [self.cid['n' + text[pos] + 't']]
+                        pos += 2
+                        continue
+                ids = self._word(sp, w)
+                if ids is None:
+                    self._put(out, self.SUB)
+                else:
+                    out += ids
+            elif m.group(3):
+                if not out or out[-1] != self.SUB:   # Zoë's: one placeholder
+                    out.append(self.cid[m.group(3)])
+            else:
+                g = m.group(4)
+                for j, c in enumerate(g):
+                    if c in self._BASIC:
+                        if not (c in '.,' and 0 < j < len(g) - 1 and g[j - 1].isdigit() and g[j + 1].isdigit()):
+                            out.append(ord(c))                 # (not 3.5, 1,000: inside the number)
+                    elif c == '\n':
+                        self._put(out, 10)
+                    elif c.isalnum():                          # digits, letters of other scripts
+                        self._put(out, self.SUB)
+                    # other punctuation, symbols, whitespace: dropped
+        return out
+
     def decode(self, ids):
+        if self.unk:
+            return self._decode_unk(ids)
         out, cap, nosp = bytearray(), False, False
         for i in ids:
             i = int(i)
@@ -305,6 +358,28 @@ class WordTokenizer:
                 out += (('' if nosp else ' ') + (w[0].upper() + w[1:] if cap else w)).encode('utf-8')
             cap = nosp = False
         return out.decode('utf-8', errors='replace')
+
+    def _decode_unk(self, ids):
+        out, cap = [], False
+        for i in ids:
+            i = int(i)
+            if i == self.CAP:
+                cap = True
+                continue
+            sp = '' if not out or out[-1].endswith('\n') else ' '
+            if i == self.SUB:
+                out.append(sp + '_')
+            elif i < 256:
+                out.append(chr(i))
+            elif i == self.NOSP:
+                continue
+            elif i < self.w0:
+                out.append(self.clitics[i - self.c0])
+            elif i < self.vocab_size:
+                w = self.words[i - self.w0]
+                out.append(sp + (w[0].upper() + w[1:] if cap else w))
+            cap = False
+        return ''.join(out)
 
 
 _tokenizer = None           # bound to model.tok once the model is built
@@ -579,6 +654,12 @@ parser.add_argument('--word_vocab', default=None, metavar='FILE',
                     help='--tokenizer words: the word list (tools/word_vocab.py), e.g. tools/vocab/aoa10w.json: '
                          'the 22,910 words with a rated age of acquisition <= 10 (Kuperman et al. 2012), '
                          'vocab 23,184; tools/vocab/aoa8w.json: <= 8, vocab 12,537')
+parser.add_argument('--word_unk', action=argparse.BooleanOptionalAction, default=False,
+                    help='--tokenizer words, closed: only the words, <cap>, the clitics and . , ? ! newline are '
+                         'written; words not in the list and numbers become one placeholder token per run (the '
+                         'byte SUB, decoded _), other punctuation is dropped, spaces implied. Lossy; '
+                         'restored by --load. With --target_vocab <list>_tvbasic.json --target_softmax the '
+                         'placeholder is input only')
 parser.add_argument('--ctx_ema',    default='256,64,16,4,1', metavar='W1,W2,...',
                     help='register windows in tokens, slowest first: register k blends at '
                          'rate 1/W_k toward the layer output minus registers 1..k-1, so with a '
@@ -1304,7 +1385,7 @@ _ONESHOT = (args.generate or args.eval or args.vis or args.push or args.free_run
 
 # ── checkpoint ────────────────────────────────────────────────────────────────
 
-_ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer', 'word_vocab', 'ctx_ema',
+_ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer', 'word_vocab', 'word_unk', 'ctx_ema',
               'ctx_read_norm', 'dec_tree_kernels', 'dec_width', 'bn_momentum', 'init',
               'image_encoder', 'audio_encoder', 'streams', 'linout_kernel', 'learn_win',
               'learn_regs', 'lmu', 'attn', 'attn_ch', 'attn_heads', 'attn_dim', 'attn_age', 'read_rmsnorm',
@@ -3317,7 +3398,7 @@ class VLAModel(nn.Module, _HubMixin):
     """
 
     def __init__(self, S=8, n_hidden=512, c_context=384, depth=8, kernel=3,
-                 tokenizer='pythia31m', word_vocab=None, windows=(256, 64, 16, 4, 1), read_norm=1.0,
+                 tokenizer='pythia31m', word_vocab=None, word_unk=False, windows=(256, 64, 16, 4, 1), read_norm=1.0,
                  dec_kernels=(3, 3, 3), dec_width=256, dec_relu=False, dec_bn=False, dec_pool=False, bn_momentum=0.1, init='zero',
                  image_encoder='none', audio_encoder='none', nul_head=False, streams=1,
                  text_nul=False, surprise=None, linout_kernel=1, learn_win=False,
@@ -3358,7 +3439,7 @@ class VLAModel(nn.Module, _HubMixin):
         elif self.own:               # --tokenizer words: words + bytes, one embedding tied to the lm_head
             if not word_vocab:
                 raise SystemExit('--tokenizer words needs --word_vocab FILE (tools/word_vocab.py)')
-            self.tok = WordTokenizer(word_vocab)
+            self.tok = WordTokenizer(word_vocab, unk=word_unk)
             self.vocab, self.c_text = self.tok.vocab_size, _BYTE_WIDTH
             self.tok_embed = nn.Embedding(self.vocab, self.c_text)
             nn.init.normal_(self.tok_embed.weight, std=0.02)
@@ -5012,6 +5093,7 @@ def _corpus_size(name):
 
 model = VLAModel(S=args.context, n_hidden=args.n_hidden, c_context=args.c_context,
                  depth=args.depth, kernel=args.kernel, tokenizer=args.tokenizer, word_vocab=args.word_vocab,
+                 word_unk=args.word_unk,
                  windows=[float(w) for w in str(args.ctx_ema).split(',') if w.strip()],
                  read_norm=args.ctx_read_norm,
                  dec_kernels=[int(k) for k in str(args.dec_tree_kernels).split(',') if k.strip()],
