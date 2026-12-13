@@ -5904,12 +5904,16 @@ class _GenScorer:
         if self.floor is not None:
             return True
         # the first 40 held-out documents (>= 100 words) of the first text eval corpus, a fixed
-        # set, so fluency means the same in every run on that corpus; until its eval set is
-        # built (the first eval) there are no anchors
+        # set, so fluency means the same in every run on that corpus (built here if no eval has yet)
         text = [c for c in _eval_corpus_names() if c not in _MEDIA_DATASETS]
-        if not text or text[0] not in _eval_docs_cache:
+        if not text:
             return False
-        docs = [t for t in (_decode_plain(_doc_tokens(d)) for d in _eval_docs_cache[text[0]])
+        try:
+            ed = _eval_docs(text[0])
+        except Exception as e:
+            print(f'--gen_score: no anchors, eval set {text[0]}: {e}', flush=True)
+            return False
+        docs = [t for t in (_decode_plain(_doc_tokens(d)) for d in ed)
                 if len(t.split()) >= 100][:40]
         if len(docs) < 4:
             return False
