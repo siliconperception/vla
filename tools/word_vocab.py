@@ -19,7 +19,9 @@ vocabulary does not depend on the training data. Order: youngest age first, then
 
 It also writes <out>_tv.json, the --target_vocab sets for vla.py (EVALTV, --target_loss, --target_softmax): a
 target is a known one unless it is a letter (a spelled word's letters, ASCII or UTF-8: é, Greek, CJK...) or the
-space byte before one; non-ASCII punctuation (’ “ ” —) is scored.
+space byte before one; non-ASCII punctuation (’ “ ” —) is scored. And <out>_tvbasic.json: of the bytes only
+period, comma, question mark, space and newline are scored (no digits, no other punctuation, nothing non-ASCII), and a space,
+<nosp> or clitic next to an unscored byte is not scored either, so --target_softmax writes words and . , ? only.
 """
 import argparse, csv, json, os, re, sys
 
@@ -64,5 +66,15 @@ tv = dict(source=f'{os.path.basename(a.out)}: known = word tokens, markers, clit
           cont=list(range(0x80, 0xC0)), mlead=mlead)
 tvp = re.sub(r'\.json$', '', a.out) + '_tv.json'
 json.dump(tv, open(tvp, 'w'))
+
+# the basic sets: bytes scored only . , ? space newline; a space before an unscored byte (rule: alpha {space}
+# followed by alns), and a space, <nosp> or clitic after one (rule: alns after enda: ?  Yes, café's) are not scored
+basic = [ord(c) for c in '.,? \n']
+unscored = [i for i in range(256) if i not in basic]
+tvb = dict(tv, source=f'{os.path.basename(a.out)}: known = word tokens, markers, clitics, and . , ? space newline',
+           ok=[i for i in range(V) if i >= 256 or i in basic], alpha=[32], alns=unscored + [32, 257] + list(range(258, NBASE)), enda=unscored)
+for k in ('cont', 'mlead'):          # (every non-ASCII byte is unscored here)
+    tvb.pop(k)
+json.dump(tvb, open(re.sub(r'\.json$', '', a.out) + '_tvbasic.json', 'w'))
 print(f'{a.out}: {len(words):,} words with AoA <= {a.max_aoa} (youngest "{words[0]}" {age[words[0]]}, oldest '
       f'"{words[-1]}" {age[words[-1]]}) + {NBASE} bytes, markers, clitics = vocabulary {V:,}; {tvp}', file=sys.stderr)
