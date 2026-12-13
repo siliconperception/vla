@@ -747,6 +747,9 @@ parser.add_argument('--word_digits', action=argparse.BooleanOptionalAction, defa
                     help='--tokenizer words --word_unk: the digits 0-9 are tokens (their bytes), not placeholders; '
                          '1,250.50 -> 1250.50, 21st -> 21. Score them with --target_vocab <list>_tvdigits.json. '
                          'Restored by --load')
+parser.add_argument('--byte_onehot', action=argparse.BooleanOptionalAction, default=False,
+                    help='--tokenizer byte: the embedding is one-hot (identity) and the lm_head the identity (the 256 '
+                         'features are the logits), both fixed: no trainable embedding or head. Restored by --load')
 parser.add_argument('--ctx_ema',    default='256,64,16,4,1', metavar='W1,W2,...',
                     help='register windows in tokens, slowest first: register k blends at '
                          'rate 1/W_k toward the layer output minus registers 1..k-1, so with a '
@@ -1460,6 +1463,7 @@ parser.add_argument('--revision',   default=None, help='--pretrained: branch, ta
 parser.add_argument('--verbose',    default=False, action='store_true',
                     help='print the model graph and parameter table in one-shot modes too')
 args = parser.parse_args()
+args.eval_bands = (args.eval_bands or "").strip("\x27\"")   # a shell-quoted empty value ('') is empty
 if args.checkpoint is None:
     args.checkpoint = args.eval_interval or 4000
 _continuous = {k.strip() for k in args.continuous.split(',') if k.strip()}   # example kinds
@@ -1472,7 +1476,7 @@ _ONESHOT = (args.generate or args.eval or args.vis or args.push or args.free_run
 
 # ── checkpoint ────────────────────────────────────────────────────────────────
 
-_ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer', 'word_vocab', 'word_unk', 'word_lower', 'word_numbers', 'word_digits', 'ctx_ema',
+_ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer', 'word_vocab', 'word_unk', 'word_lower', 'word_numbers', 'word_digits', 'byte_onehot', 'ctx_ema',
               'ctx_read_norm', 'dec_tree_kernels', 'dec_width', 'bn_momentum', 'init',
               'image_encoder', 'audio_encoder', 'streams', 'linout_kernel', 'learn_win',
               'learn_regs', 'lmu', 'attn', 'attn_ch', 'attn_heads', 'attn_dim', 'attn_age', 'read_rmsnorm',
@@ -3485,7 +3489,7 @@ class VLAModel(nn.Module, _HubMixin):
     """
 
     def __init__(self, S=8, n_hidden=512, c_context=384, depth=8, kernel=3,
-                 tokenizer='pythia31m', word_vocab=None, word_unk=False, word_lower=False, word_numbers=False, word_digits=False, windows=(256, 64, 16, 4, 1), read_norm=1.0,
+                 tokenizer='pythia31m', word_vocab=None, word_unk=False, word_lower=False, word_numbers=False, word_digits=False, byte_onehot=False, windows=(256, 64, 16, 4, 1), read_norm=1.0,
                  dec_kernels=(3, 3, 3), dec_width=256, dec_relu=False, dec_bn=False, dec_pool=False, bn_momentum=0.1, init='zero',
                  image_encoder='none', audio_encoder='none', nul_head=False, streams=1,
                  text_nul=False, surprise=None, linout_kernel=1, learn_win=False,
@@ -3501,6 +3505,7 @@ class VLAModel(nn.Module, _HubMixin):
         repo = _TOKENIZERS[tokenizer]
         self.byte = tokenizer == 'byte'
         self.own = self.byte or tokenizer == 'words'        # its own embedding and lm_head, trained
+        self.onehot = self.byte and bool(byte_onehot)       # (--byte_onehot: fixed identities)
         lm = None if self.own else AutoModelForCausalLM.from_pretrained(repo, dtype=torch.float32)
         self.S, self.n_hidden, self.c_context = S, n_hidden, c_context
         self._windows = [float(w) for w in windows]
@@ -3523,6 +3528,10 @@ class VLAModel(nn.Module, _HubMixin):
             nn.init.normal_(self.tok_embed.weight, std=0.02)
             byte_head = nn.Linear(self.c_text, self.vocab, bias=False)
             nn.init.normal_(byte_head.weight, std=0.02)
+            if byte_onehot:          # --byte_onehot: one-hot in, the 256 features are the logits: nothing trained
+                with torch.no_grad():
+                    self.tok_embed.weight.copy_(torch.eye(self.vocab))
+                    byte_head.weight.copy_(torch.eye(self.vocab))
         elif self.own:               # --tokenizer words: words + bytes, one embedding tied to the lm_head
             if not word_vocab:
                 raise SystemExit('--tokenizer words needs --word_vocab FILE (tools/word_vocab.py)')
@@ -3772,7 +3781,10 @@ class VLAModel(nn.Module, _HubMixin):
         return a
 
     def pretrained_params(self):
-        """The borrowed embedding and lm_head, deduplicated (tiny8m ties them); none for byte, words."""
+        """The borrowed embedding and lm_head, deduplicated (tiny8m ties them); none for byte, words (--byte_onehot:
+        the fixed identities)."""
+        if self.onehot:
+            return [self.tok_embed.weight, self.text_dec.lmhead.weight]
         if self.own:
             return []
         seen, out = set(), []
@@ -5180,7 +5192,7 @@ def _corpus_size(name):
 
 model = VLAModel(S=args.context, n_hidden=args.n_hidden, c_context=args.c_context,
                  depth=args.depth, kernel=args.kernel, tokenizer=args.tokenizer, word_vocab=args.word_vocab,
-                 word_unk=args.word_unk, word_lower=args.word_lower, word_numbers=args.word_numbers, word_digits=args.word_digits,
+                 word_unk=args.word_unk, word_lower=args.word_lower, word_numbers=args.word_numbers, word_digits=args.word_digits, byte_onehot=args.byte_onehot,
                  windows=[float(w) for w in str(args.ctx_ema).split(',') if w.strip()],
                  read_norm=args.ctx_read_norm,
                  dec_kernels=[int(k) for k in str(args.dec_tree_kernels).split(',') if k.strip()],
