@@ -22,7 +22,7 @@ target is a known one unless it is a letter (a spelled word's letters, ASCII or 
 space byte before one; non-ASCII punctuation (’ “ ” —) is scored. And <out>_tvbasic.json: of the bytes only
 period, comma, question mark, exclamation mark, space and newline are scored (no digits, no other punctuation,
 nothing non-ASCII), and a space, <nosp> or clitic next to an unscored byte is not scored either, so
---target_softmax writes words and . , ? ! only.
+--target_softmax writes words and . , ? ! only; <out>_tvdigits.json: the same and the digits 0-9.
 """
 import argparse, csv, json, os, re, sys
 
@@ -77,5 +77,11 @@ tvb = dict(tv, source=f'{os.path.basename(a.out)}: known = word tokens, markers,
 for k in ('cont', 'mlead'):          # (every non-ASCII byte is unscored here)
     tvb.pop(k)
 json.dump(tvb, open(re.sub(r'\.json$', '', a.out) + '_tvbasic.json', 'w'))
+# the same with the digits 0-9 scored too (vla.py --word_unk --word_digits: numbers as digit tokens)
+basic = [ord(c) for c in '.,?! \n0123456789']
+unscored = [i for i in range(256) if i not in basic]
+tvd = dict(tvb, source=f'{os.path.basename(a.out)}: known = word tokens, markers, clitics, . , ? ! space newline, digits',
+           ok=[i for i in range(V) if i >= 256 or i in basic], alns=unscored + [32, 257] + list(range(258, NBASE)), enda=unscored)
+json.dump(tvd, open(re.sub(r'\.json$', '', a.out) + '_tvdigits.json', 'w'))
 print(f'{a.out}: {len(words):,} words with AoA <= {a.max_aoa} (youngest "{words[0]}" {age[words[0]]}, oldest '
       f'"{words[-1]}" {age[words[-1]]}) + {NBASE} bytes, markers, clitics = vocabulary {V:,}; {tvp}', file=sys.stderr)

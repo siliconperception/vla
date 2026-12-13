@@ -251,7 +251,10 @@ class WordTokenizer:
     numbers (--word_numbers): numbers written in digits are spelled out first (9 -> nine, 1,250 -> one thousand two
     hundred fifty, 3.14 -> three point one four, 21st -> twenty first, 1999 -> nineteen ninety nine, 2024 -> twenty
     twenty four, 007 -> zero zero seven); more than 15 digits stays a placeholder. The number words are a fixed
-    block of tokens after the clitics (_NUMW, whether or not the list has them: aoa7 lacks twenty), then the list."""
+    block of tokens after the clitics (_NUMW, whether or not the list has them: aoa7 lacks twenty), then the list.
+
+    digits (--word_digits, with unk): the digits 0-9 are written as their bytes, not placeholders: a decimal point
+    between digits stays, a thousands comma goes (1,250.50 -> 1250.50), an ordinal ending goes (21st -> 21)."""
 
     CAP, NOSP, SUB = 256, 257, 0x1A
     _ONES = ('zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen '
@@ -267,8 +270,8 @@ class WordTokenizer:
     _BASIC = frozenset('.,?!')
     _PAT = re.compile(r"( ?)([A-Za-z]+)|(['’](?:s|t|re|ve|ll|d|m))(?![A-Za-z])|([^A-Za-z'’ ]+|.)", re.S)
 
-    def __init__(self, path, unk=False, lower=False, numbers=False):
-        self.unk, self.lower, self.numbers = bool(unk), bool(lower), bool(numbers)
+    def __init__(self, path, unk=False, lower=False, numbers=False, digits=False):
+        self.unk, self.lower, self.numbers, self.digits = bool(unk), bool(lower), bool(numbers), bool(digits)
         if not os.path.isabs(path):
             path = os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
         d = json.load(open(path))
@@ -367,6 +370,8 @@ class WordTokenizer:
             pos = m.end()
             if m.group(2):
                 sp, w = m.group(1), m.group(2)
+                if self.digits and not sp and out and 48 <= out[-1] <= 57 and w.lower() in ('st', 'nd', 'rd', 'th'):
+                    continue                                   # 21st -> 21
                 if w[-1] == 'n' and len(w) > 1 and text[pos:pos + 2] in ("'t", '’t') and \
                         not text[pos + 2:pos + 3].isalpha():
                     ids = self._word(sp, w[:-1])     # do n't
@@ -385,9 +390,17 @@ class WordTokenizer:
             else:
                 g = m.group(4)
                 for j, c in enumerate(g):
-                    if c in self._BASIC:
-                        if not (c in '.,' and 0 < j < len(g) - 1 and g[j - 1].isdigit() and g[j + 1].isdigit()):
-                            out.append(ord(c))                 # (not 3.5, 1,000: inside the number)
+                    inner = c in '.,' and 0 < j < len(g) - 1 and g[j - 1] in '0123456789' and g[j + 1] in '0123456789'
+                    if self.digits and c in '0123456789':
+                        k = m.start(4) + j
+                        joined = text[k - 1] in '0123456789' or (text[k - 1] in '.,' and text[k - 2:k - 1].isdigit())
+                        if not joined and out and (48 <= out[-1] <= 57 or
+                                                   (out[-1] == 46 and len(out) > 1 and 48 <= out[-2] <= 57)):
+                            out.append(32)                     # two numbers: 10 20, 555-1234, it was 5. 6 more
+                        out.append(ord(c))
+                    elif c in self._BASIC:
+                        if not inner or (self.digits and c == '.'):
+                            out.append(ord(c))                 # (not 3.5, 1,000: inside the number; digits: 3.5)
                     elif c == '\n':
                         self._put(out, 10)
                     elif c.isalnum():                          # digits, letters of other scripts
@@ -425,8 +438,13 @@ class WordTokenizer:
                 cap = True
                 continue
             sp = '' if not out or out[-1].endswith('\n') else ' '
+            if 48 <= i <= 57 and out and (out[-1][-1:].isdigit() or out[-1] == ' ' or
+                                          (out[-1] == '.' and len(out) > 1 and out[-2][-1:].isdigit())):
+                sp = ''                                        # 1250, 3.14
             if i == self.SUB:
                 out.append(sp + '_')
+            elif 48 <= i <= 57:
+                out.append(sp + chr(i))
             elif i < 256:
                 out.append(chr(i))
             elif i == self.NOSP:
@@ -725,6 +743,10 @@ parser.add_argument('--word_numbers', action=argparse.BooleanOptionalAction, def
                     help='--tokenizer words: numbers in digits are spelled out (9 -> nine, 1999 -> nineteen ninety '
                          'nine, 3.5 -> three point five, 21st -> twenty first), the number words a fixed block of '
                          'tokens before the list (all of them, listed or not). Restored by --load')
+parser.add_argument('--word_digits', action=argparse.BooleanOptionalAction, default=False,
+                    help='--tokenizer words --word_unk: the digits 0-9 are tokens (their bytes), not placeholders; '
+                         '1,250.50 -> 1250.50, 21st -> 21. Score them with --target_vocab <list>_tvdigits.json. '
+                         'Restored by --load')
 parser.add_argument('--ctx_ema',    default='256,64,16,4,1', metavar='W1,W2,...',
                     help='register windows in tokens, slowest first: register k blends at '
                          'rate 1/W_k toward the layer output minus registers 1..k-1, so with a '
@@ -1450,7 +1472,7 @@ _ONESHOT = (args.generate or args.eval or args.vis or args.push or args.free_run
 
 # ── checkpoint ────────────────────────────────────────────────────────────────
 
-_ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer', 'word_vocab', 'word_unk', 'word_lower', 'word_numbers', 'ctx_ema',
+_ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer', 'word_vocab', 'word_unk', 'word_lower', 'word_numbers', 'word_digits', 'ctx_ema',
               'ctx_read_norm', 'dec_tree_kernels', 'dec_width', 'bn_momentum', 'init',
               'image_encoder', 'audio_encoder', 'streams', 'linout_kernel', 'learn_win',
               'learn_regs', 'lmu', 'attn', 'attn_ch', 'attn_heads', 'attn_dim', 'attn_age', 'read_rmsnorm',
@@ -3463,7 +3485,7 @@ class VLAModel(nn.Module, _HubMixin):
     """
 
     def __init__(self, S=8, n_hidden=512, c_context=384, depth=8, kernel=3,
-                 tokenizer='pythia31m', word_vocab=None, word_unk=False, word_lower=False, word_numbers=False, windows=(256, 64, 16, 4, 1), read_norm=1.0,
+                 tokenizer='pythia31m', word_vocab=None, word_unk=False, word_lower=False, word_numbers=False, word_digits=False, windows=(256, 64, 16, 4, 1), read_norm=1.0,
                  dec_kernels=(3, 3, 3), dec_width=256, dec_relu=False, dec_bn=False, dec_pool=False, bn_momentum=0.1, init='zero',
                  image_encoder='none', audio_encoder='none', nul_head=False, streams=1,
                  text_nul=False, surprise=None, linout_kernel=1, learn_win=False,
@@ -3504,7 +3526,7 @@ class VLAModel(nn.Module, _HubMixin):
         elif self.own:               # --tokenizer words: words + bytes, one embedding tied to the lm_head
             if not word_vocab:
                 raise SystemExit('--tokenizer words needs --word_vocab FILE (tools/word_vocab.py)')
-            self.tok = WordTokenizer(word_vocab, unk=word_unk, lower=word_lower, numbers=word_numbers)
+            self.tok = WordTokenizer(word_vocab, unk=word_unk, lower=word_lower, numbers=word_numbers, digits=word_digits)
             self.vocab, self.c_text = self.tok.vocab_size, _BYTE_WIDTH
             self.tok_embed = nn.Embedding(self.vocab, self.c_text)
             nn.init.normal_(self.tok_embed.weight, std=0.02)
@@ -5158,7 +5180,7 @@ def _corpus_size(name):
 
 model = VLAModel(S=args.context, n_hidden=args.n_hidden, c_context=args.c_context,
                  depth=args.depth, kernel=args.kernel, tokenizer=args.tokenizer, word_vocab=args.word_vocab,
-                 word_unk=args.word_unk, word_lower=args.word_lower, word_numbers=args.word_numbers,
+                 word_unk=args.word_unk, word_lower=args.word_lower, word_numbers=args.word_numbers, word_digits=args.word_digits,
                  windows=[float(w) for w in str(args.ctx_ema).split(',') if w.strip()],
                  read_norm=args.ctx_read_norm,
                  dec_kernels=[int(k) for k in str(args.dec_tree_kernels).split(',') if k.strip()],
