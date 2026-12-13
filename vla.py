@@ -1236,6 +1236,10 @@ parser.add_argument('--eval_reach_every', default=False, action=argparse.Boolean
 parser.add_argument('--generate',   default=False, action='store_true',
                     help='load, generate --n tokens from <NUL>+--prompt, print, exit')
 parser.add_argument('--n',          default=200,  type=int, help='--generate length')
+parser.add_argument('--gen_len',    default=0,    type=int, metavar='T',
+                    help=f'tokens in each periodic GEN sample (0: {_GEN_SAMPLE}; --tokenizer byte: ~5x for the same text)')
+parser.add_argument('--txt_len',    default=96,   type=int, metavar='T', help='TXT-SAMPLE: the last T tokens read')
+parser.add_argument('--txt_chars',  default=240,  type=int, metavar='C', help='TXT-SAMPLE: at most C characters of them')
 parser.add_argument('--free_run',   default=0,    type=int, metavar='N',
                     help='load, free-run --free_rows streams of N tokens each from one zero '
                          'state (<NUL>, never reset, every sample fed back), report each '
@@ -10004,7 +10008,7 @@ def _gen_lines(i):
     lines = []
     for p in dict.fromkeys(['', args.prompt]):
         prompt = _prompt_ids(p)
-        out = model.generate(prompt, _GEN_SAMPLE, temperature=args.temperature)
+        out = model.generate(prompt, args.gen_len or _GEN_SAMPLE, temperature=args.temperature)
         lines.append(f'GEN step {i:10} [{p or NUL_TEXT}]: {_render(prompt + out)}')
         sc = _gen_scorer.score(_decode_plain(out)) if _gen_scorer else ''
         if sc:
@@ -10142,8 +10146,8 @@ def _gen_lines(i):
         r = random.Random(i).choice(rows)
         sl = _ROW_SLOTS[r]
         steps, pos = sl.steps, sl.pos
-        txt = _decode_plain([y for _, y in steps[max(0, pos - 96):pos]]) if steps else ''
-        lines.append(f'TXT-SAMPLE: [{_ROW_CORPUS[r]} row {r}] {_printable(txt[-240:])}')
+        txt = _decode_plain([y for _, y in steps[max(0, pos - args.txt_len):pos]]) if steps else ''
+        lines.append(f'TXT-SAMPLE: [{_ROW_CORPUS[r]} row {r}] {_printable(txt[-args.txt_chars:])}')
     return lines
 
 
