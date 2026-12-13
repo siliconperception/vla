@@ -5243,7 +5243,7 @@ def _tv_sets(V, dev):
     global _TV
     if _TV is None or _TV['ok'].shape[0] != V or _TV['ok'].device != torch.device(dev):
         _TV = {}
-        for k in ('ok', 'alpha', 'alns', 'enda'):
+        for k in ('ok', 'alpha', 'alns', 'enda') + tuple(k for k in ('cont', 'mlead') if k in _TV_SRC):
             m = torch.zeros(V, dtype=torch.bool)
             ids = torch.tensor([i for i in _TV_SRC[k] if i < V], dtype=torch.long)
             m[ids] = True
@@ -5261,7 +5261,14 @@ def _tv_mask(X, Y, V, tail_cont=True):
     y, x = Y.clamp(0, V - 1), X.clamp(0, V - 1)
     m = tv['ok'][y] & ~(tv['alns'][y] & tv['enda'][x]) & (Y >= 0)
     nxt = torch.cat([tv['alns'][y[:, 1:]], torch.full_like(m[:, :1], tail_cont)], 1)
-    return m & ~(tv['alpha'][y] & nxt)
+    m = m & ~(tv['alpha'][y] & nxt)
+    if 'mlead' in tv:        # --tokenizer words: a UTF-8 continuation byte goes with its character's lead byte,
+        c = tv['cont']       # found up to 3 inputs back; a letter's (mlead: é, Greek, CJK, ...) is not scored
+        p2 = torch.cat([x[:, :1], x[:, :-1]], 1)
+        p3 = torch.cat([x[:, :1], p2[:, :-1]], 1)
+        lead = torch.where(~c[y], y, torch.where(~c[x], x, torch.where(~c[p2], p2, p3)))
+        m = m & ~tv['mlead'][lead]
+    return m
 
 
 def _grid_map_row(model, G, C):

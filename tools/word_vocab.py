@@ -15,10 +15,11 @@ vocabulary does not depend on the training data. Order: youngest age first, then
                  before (do n't, is n't, I 'm; the study rates no contractions)
   274..          the words
 
-  python tools/word_vocab.py --aoa lab/target_vocab/en.aoa.csv --max_aoa 7.4 --out tools/vocab/aoa7w.json
+  python tools/word_vocab.py --aoa lab/target_vocab/en.aoa.csv --max_aoa 7 --out tools/vocab/aoa7w.json
 
 It also writes <out>_tv.json, the --target_vocab sets for vla.py (EVALTV, --target_loss, --target_softmax): a
-target is a known one unless it is a letter byte (a spelled word's letters) or the space byte before one.
+target is a known one unless it is a letter (a spelled word's letters, ASCII or UTF-8: é, Greek, CJK...) or the
+space byte before one; non-ASCII punctuation (’ “ ” —) is scored.
 """
 import argparse, csv, json, os, re, sys
 
@@ -51,11 +52,16 @@ json.dump(dict(source='Kuperman, Stadthagen-Gonzalez & Brysbaert (2012), Behavio
                max_aoa=a.max_aoa, size=V, clitics=CLITICS, words=words), open(a.out, 'w'))
 
 # --target_vocab sets: ok = everything but the letter bytes; a space byte followed by a letter byte (a spelled
-# word's space) is the "first piece of a longer word" of vla.py's rule (alpha = {space}, alns = letter bytes)
-letters = [ord(c) for c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz']
+# word's space) is the "first piece of a longer word" of vla.py's rule (alpha = {space}, alns = letter bytes).
+# Non-ASCII letters too: mlead, the UTF-8 lead bytes of letters (Latin-1 and extended U+00C0-07FF, U+0800-1FFF,
+# CJK and the rest U+3000-FFFF, 4-byte); their continuation bytes (cont) go with them. C2 (U+0080-00BF: ° « »)
+# and E2 (U+2000-2FFF: ’ “ ” — € → ...) are symbols and punctuation: scored.
+mlead = list(range(0xC3, 0xE0)) + [0xE0, 0xE1] + list(range(0xE3, 0xF0)) + list(range(0xF0, 0xF5))
+letters = [ord(c) for c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'] + mlead
 tv = dict(source=f'{os.path.basename(a.out)}: known = word tokens, markers, clitics and non-letter bytes',
           tokenizer=re.sub(r'\.json$', '', os.path.basename(a.out)), vocab=V, max_aoa=a.max_aoa, words=len(words),
-          ok=[i for i in range(V) if i not in letters], alpha=[32], alns=letters, enda=[])
+          ok=[i for i in range(V) if i not in letters], alpha=[32], alns=letters, enda=[],
+          cont=list(range(0x80, 0xC0)), mlead=mlead)
 tvp = re.sub(r'\.json$', '', a.out) + '_tv.json'
 json.dump(tv, open(tvp, 'w'))
 print(f'{a.out}: {len(words):,} words with AoA <= {a.max_aoa} (youngest "{words[0]}" {age[words[0]]}, oldest '
