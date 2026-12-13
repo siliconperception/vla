@@ -246,22 +246,40 @@ class WordTokenizer:
     after a placeholder goes with it. Decoded: _ for SUB.
 
     lower (--word_lower): the text is lowercased first, so <cap> is never written (ALL CAPS words become words);
-    decoded in lower case."""
+    decoded in lower case.
+
+    numbers (--word_numbers): numbers written in digits are spelled out first (9 -> nine, 1,250 -> one thousand two
+    hundred fifty, 3.14 -> three point one four, 21st -> twenty first, 1999 -> nineteen ninety nine, 2024 -> twenty
+    twenty four, 007 -> zero zero seven); more than 15 digits stays a placeholder. The number words are a fixed
+    block of tokens after the clitics (_NUMW, whether or not the list has them: aoa7 lacks twenty), then the list."""
 
     CAP, NOSP, SUB = 256, 257, 0x1A
+    _ONES = ('zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen '
+             'seventeen eighteen nineteen').split()
+    _TENS = 'x x twenty thirty forty fifty sixty seventy eighty ninety'.split()
+    _BIG = ((10 ** 12, 'trillion'), (10 ** 9, 'billion'), (10 ** 6, 'million'), (1000, 'thousand'))
+    _ORD = dict(one='first', two='second', three='third', five='fifth', eight='eighth', nine='ninth', twelve='twelfth')
+    _NUMW = (_ONES + _TENS[2:] + ['hundred', 'thousand', 'million', 'billion', 'trillion', 'point', 'oh'] +
+             ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth',
+              'eleventh', 'twelfth'] + [w + 'th' for w in _ONES[13:]] + [w[:-1] + 'ieth' for w in _TENS[2:]] +
+             ['hundredth', 'thousandth', 'millionth', 'billionth', 'trillionth'])
+    _NUM = re.compile(r'(?<![\d])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(?:(st|nd|rd|th|ST|ND|RD|TH)(?![A-Za-z]))?')
     _BASIC = frozenset('.,?!')
     _PAT = re.compile(r"( ?)([A-Za-z]+)|(['’](?:s|t|re|ve|ll|d|m))(?![A-Za-z])|([^A-Za-z'’ ]+|.)", re.S)
 
-    def __init__(self, path, unk=False, lower=False):
-        self.unk, self.lower = bool(unk), bool(lower)
+    def __init__(self, path, unk=False, lower=False, numbers=False):
+        self.unk, self.lower, self.numbers = bool(unk), bool(lower), bool(numbers)
         if not os.path.isabs(path):
             path = os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
         d = json.load(open(path))
         self.clitics, self.words = list(d['clitics']), list(d['words'])
         self.c0 = 258
-        self.w0 = self.c0 + len(self.clitics)
+        self.numw = list(self._NUMW) if self.numbers else []
+        self.n0 = self.c0 + len(self.clitics)
+        self.w0 = self.n0 + len(self.numw)
         self.cid = {c: self.c0 + i for i, c in enumerate(self.clitics)}
         self.wid = {w: self.w0 + i for i, w in enumerate(self.words)}
+        self.wid.update({w: self.n0 + i for i, w in enumerate(self.numw)})   # (the list's copy goes unused)
         self.vocab_size = self.w0 + len(self.words)
         self.tok = self                         # (len(model.tok.tok): the ids the tokenizer uses)
         self.path = path
@@ -281,7 +299,42 @@ class WordTokenizer:
         if not (i in (self.SUB, 10) and out and out[-1] == i):
             out.append(i)
 
+    @classmethod
+    def _card(cls, n):
+        """n < 10**15 in words."""
+        if n < 20:
+            return [cls._ONES[n]]
+        if n < 100:
+            return [cls._TENS[n // 10]] + (cls._card(n % 10) if n % 10 else [])
+        if n < 1000:
+            return cls._card(n // 100) + ['hundred'] + (cls._card(n % 100) if n % 100 else [])
+        for v, w in cls._BIG:
+            if n >= v:
+                return cls._card(n // v) + [w] + (cls._card(n % v) if n % v else [])
+
+    def _spell(self, m):
+        i, frac, ordn = m.group(1), m.group(2), m.group(3)
+        d = i.replace(',', '')
+        if len(d) > 15:
+            return m.group(0)
+        n = int(d)
+        if len(d) > 1 and d[0] == '0':
+            w = [self._ONES[int(c)] for c in d]                        # 007
+        elif len(d) == 4 and not frac and not ordn and i == d and (1100 <= n < 2000 or 2010 <= n < 2100):
+            hi, lo = divmod(n, 100)                                     # a year: nineteen ninety nine
+            w = self._card(hi) + (['hundred'] if lo == 0 else ['oh'] + self._card(lo) if lo < 10 else self._card(lo))
+        else:
+            w = self._card(n)
+        if frac:
+            w += ['point'] + [self._ONES[int(c)] for c in frac]
+        elif ordn:
+            t = w[-1]
+            w[-1] = self._ORD.get(t) or (t[:-1] + 'ieth' if t.endswith('y') else t + 'th')
+        return ' ' + ' '.join(w) + ' '
+
     def encode(self, text):
+        if self.numbers:
+            text = self._NUM.sub(self._spell, text)
         if self.lower:
             text = text.lower()
         if self.unk:
@@ -356,10 +409,10 @@ class WordTokenizer:
             elif i == self.NOSP:
                 nosp = True
                 continue
-            elif i < self.w0:
+            elif i < self.n0:
                 out += self.clitics[i - self.c0].encode('utf-8')
             elif i < self.vocab_size:
-                w = self.words[i - self.w0]
+                w = self.numw[i - self.n0] if i < self.w0 else self.words[i - self.w0]
                 out += (('' if nosp else ' ') + (w[0].upper() + w[1:] if cap else w)).encode('utf-8')
             cap = nosp = False
         return out.decode('utf-8', errors='replace')
@@ -378,10 +431,10 @@ class WordTokenizer:
                 out.append(chr(i))
             elif i == self.NOSP:
                 continue
-            elif i < self.w0:
+            elif i < self.n0:
                 out.append(self.clitics[i - self.c0])
             elif i < self.vocab_size:
-                w = self.words[i - self.w0]
+                w = self.numw[i - self.n0] if i < self.w0 else self.words[i - self.w0]
                 out.append(sp + (w[0].upper() + w[1:] if cap else w))
             cap = False
         return ''.join(out)
@@ -668,6 +721,10 @@ parser.add_argument('--word_unk', action=argparse.BooleanOptionalAction, default
 parser.add_argument('--word_lower', action=argparse.BooleanOptionalAction, default=False,
                     help='--tokenizer words: lowercase the text first (no <cap> tokens; ALL CAPS words become '
                          'words); decoded in lower case. Restored by --load')
+parser.add_argument('--word_numbers', action=argparse.BooleanOptionalAction, default=False,
+                    help='--tokenizer words: numbers in digits are spelled out (9 -> nine, 1999 -> nineteen ninety '
+                         'nine, 3.5 -> three point five, 21st -> twenty first), the number words a fixed block of '
+                         'tokens before the list (all of them, listed or not). Restored by --load')
 parser.add_argument('--ctx_ema',    default='256,64,16,4,1', metavar='W1,W2,...',
                     help='register windows in tokens, slowest first: register k blends at '
                          'rate 1/W_k toward the layer output minus registers 1..k-1, so with a '
@@ -1393,7 +1450,7 @@ _ONESHOT = (args.generate or args.eval or args.vis or args.push or args.free_run
 
 # ── checkpoint ────────────────────────────────────────────────────────────────
 
-_ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer', 'word_vocab', 'word_unk', 'word_lower', 'ctx_ema',
+_ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer', 'word_vocab', 'word_unk', 'word_lower', 'word_numbers', 'ctx_ema',
               'ctx_read_norm', 'dec_tree_kernels', 'dec_width', 'bn_momentum', 'init',
               'image_encoder', 'audio_encoder', 'streams', 'linout_kernel', 'learn_win',
               'learn_regs', 'lmu', 'attn', 'attn_ch', 'attn_heads', 'attn_dim', 'attn_age', 'read_rmsnorm',
@@ -3406,7 +3463,7 @@ class VLAModel(nn.Module, _HubMixin):
     """
 
     def __init__(self, S=8, n_hidden=512, c_context=384, depth=8, kernel=3,
-                 tokenizer='pythia31m', word_vocab=None, word_unk=False, word_lower=False, windows=(256, 64, 16, 4, 1), read_norm=1.0,
+                 tokenizer='pythia31m', word_vocab=None, word_unk=False, word_lower=False, word_numbers=False, windows=(256, 64, 16, 4, 1), read_norm=1.0,
                  dec_kernels=(3, 3, 3), dec_width=256, dec_relu=False, dec_bn=False, dec_pool=False, bn_momentum=0.1, init='zero',
                  image_encoder='none', audio_encoder='none', nul_head=False, streams=1,
                  text_nul=False, surprise=None, linout_kernel=1, learn_win=False,
@@ -3447,7 +3504,7 @@ class VLAModel(nn.Module, _HubMixin):
         elif self.own:               # --tokenizer words: words + bytes, one embedding tied to the lm_head
             if not word_vocab:
                 raise SystemExit('--tokenizer words needs --word_vocab FILE (tools/word_vocab.py)')
-            self.tok = WordTokenizer(word_vocab, unk=word_unk, lower=word_lower)
+            self.tok = WordTokenizer(word_vocab, unk=word_unk, lower=word_lower, numbers=word_numbers)
             self.vocab, self.c_text = self.tok.vocab_size, _BYTE_WIDTH
             self.tok_embed = nn.Embedding(self.vocab, self.c_text)
             nn.init.normal_(self.tok_embed.weight, std=0.02)
@@ -5101,7 +5158,7 @@ def _corpus_size(name):
 
 model = VLAModel(S=args.context, n_hidden=args.n_hidden, c_context=args.c_context,
                  depth=args.depth, kernel=args.kernel, tokenizer=args.tokenizer, word_vocab=args.word_vocab,
-                 word_unk=args.word_unk, word_lower=args.word_lower,
+                 word_unk=args.word_unk, word_lower=args.word_lower, word_numbers=args.word_numbers,
                  windows=[float(w) for w in str(args.ctx_ema).split(',') if w.strip()],
                  read_norm=args.ctx_read_norm,
                  dec_kernels=[int(k) for k in str(args.dec_tree_kernels).split(',') if k.strip()],
@@ -5143,9 +5200,9 @@ def _check_word_vocab(saved):
     old_p = saved.get('word_vocab')
     if args.tokenizer != 'words' or not old_p or old_p == args.word_vocab:
         return
-    old = WordTokenizer(old_p)
+    old = WordTokenizer(old_p, numbers=bool(saved.get('word_numbers')))
     new = model.tok
-    if old.clitics != new.clitics or new.words[:len(old.words)] != old.words:
+    if old.clitics != new.clitics or old.numw != new.numw or new.words[:len(old.words)] != old.words:
         raise SystemExit(f'--word_vocab {args.word_vocab}: the checkpoint\'s {old_p} is not the start of it '
                          '(the token ids would change)')
     print(f'--word_vocab {args.word_vocab}: grown from {old_p}, {old.vocab_size:,} -> {new.vocab_size:,} tokens '
@@ -5318,6 +5375,12 @@ _TV_TOK = (re.sub(r'\.json$', '', os.path.basename(args.word_vocab or '')) if ar
 if _TV_SRC and (_TV_SRC.get('tokenizer') if _TV_TOK else None) != _TV_TOK:
     raise SystemExit(f'--target_vocab {args.target_vocab} holds ids of the tokenizer {_TV_SRC.get("tokenizer")}, '
                      f'not --tokenizer {args.tokenizer} {args.word_vocab or ""}')
+if _TV_SRC and _TV_TOK and getattr(model.tok, 'numw', None):
+    # --word_numbers: the sets (tools/word_vocab.py) number the list's words from after the clitics; here the
+    # number-word block comes first, so the words move up by its size, and the number words are scored (ok)
+    _n0, _nn = model.tok.n0, len(model.tok.numw)
+    _TV_SRC = {k: ([i + _nn if i >= _n0 else i for i in v] + (list(range(_n0, _n0 + _nn)) if k == 'ok' else [])
+                   if isinstance(v, list) and v and isinstance(v[0], int) else v) for k, v in _TV_SRC.items()}
 if _TV_SRC:
     print(f'--target_vocab {args.target_vocab}: {_TV_SRC["words"]} words (AoA <= {_TV_SRC["max_aoa"]}), '
           f'{len(_TV_SRC["ok"])} scored tokens' + (', the training loss over them' if args.target_loss or args.target_softmax
