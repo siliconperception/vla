@@ -1,6 +1,6 @@
 """Draw docs/figures/vla_<model>.svg: one clock tick of a VLA model, 16:9 (1920 x 1080).
 
-usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760|v761|v765] [--out OUT]
+usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760|v761|v765|v778] [--out OUT]
 
 v498: recurrent CNN + two order-2 Legendre memories (4096, 64 ticks) + copy + recall attention, never
 reset. v499: no registers, the recall attention's ring is the whole state, reset at each example.
@@ -60,12 +60,15 @@ v761: v760's blocks on a 7x7 grid, 5 of them with 7 convs each (--convdelta 5 --
 vector [256] between blocks instead of the feature map (--cd_vec): each block replicates its input vector over the
 grid and returns the grid average of its output; no ctx_cat, the last block's vector straight to the frozen
 lm_head; trained as v760.
-v765: v761 on a 9x9 grid with 4 blocks of 9 convs each (--context 9 --convdelta 4 --cd_convs 9)."""
+v765: v761 on a 9x9 grid with 4 blocks of 9 convs each (--context 9 --convdelta 4 --cd_convs 9).
+v778: v760's model reading and writing bytes (--tokenizer byte --byte_onehot): the embedding a fixed one-hot
+256x256 (the identity) and the lm_head the identity (the 256 features of the grid mean are the byte logits), no
+target masking; trained on FineWeb by plain SGD, the lr ramped 0 -> 0.2 over 10K steps, then held."""
 import argparse
 import re
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760', 'v761', 'v765'))
+ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760', 'v761', 'v765', 'v778'))
 ap.add_argument('--out', default=None)
 a = ap.parse_args()
 NAME = a.model                            # the title and file name
@@ -73,6 +76,9 @@ if a.model == 'v541':
     a.model = 'v540'                      # same model as v540
 if a.model in ('v594', 'v597'):
     a.model = 'v592'                      # same model as v592
+V778 = a.model == 'v778'                  # v760's model on bytes: one-hot embedding, identity lm_head
+if V778:
+    a.model = 'v760'
 V765 = a.model == 'v765'                  # v761 on a 9x9 grid, 4 blocks of 9 convs
 if V765:
     a.model = 'v761'
@@ -1295,6 +1301,17 @@ def draw_v536():
                   .replace('22.65M trainable · fixed state 2,328,480 values', '22.84M trainable · fixed state 3,079,296 values')
                   .replace('4 blocks of residual per-tick convs, each followed by a gated delta-rule memory per grid position',
                            '4 blocks passing one token vector (copy to 9×9 → convs → Δ → mean)')
+                  for o in out]
+    if V778:                              # bytes: one-hot embedding, identity lm_head, FineWeb, lr 0.2 held
+        out[:] = [o.replace('>tok_embed (frozen)<', '>tok_embed: one-hot (fixed)<')
+                  .replace('pythia-31m 50304×256', 'bytes 256×256 = I')
+                  .replace('lmhead 256 → 50304 (frozen)', 'lmhead 256 → 256 = I (fixed)')
+                  .replace('frozen: embedding / lmhead (pythia-31m)',
+                           'fixed, no weights: one-hot byte embedding / identity lmhead (the 256 features are the byte logits)')
+                  .replace('input: this token, copied', 'input: this byte, one-hot, copied')
+                  .replace('SGD, lr ramped to 1/λ₀ then held', 'SGD, lr ramped to 0.2 then held')
+                  .replace('>the sampled token → the next tick', '>the sampled byte → the next tick')
+                  .replace('a ConvDelta language model,', 'a byte-level ConvDelta language model,')
                   for o in out]
     open(a.out or f'docs/figures/vla_{NAME}.svg', 'w').write('\n'.join(out))
 
