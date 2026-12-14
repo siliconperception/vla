@@ -143,7 +143,7 @@ _ARG_NOISE = {'seed', 'load', 'save', 'log', 'min_p', 'decay_start', 'mom_start'
               # evals, generation and logging: they change what the log reports, not the weights
               'eval', 'monitor', 'dead', 'dw', 'checkpoint', 'doc_log', 'gen_vis', 'sample_vis', 'fluency_target',
               'target_vocab'}                   # target_vocab alone adds EVALTV; --target_loss / _softmax train
-_ARG_NOISE_PREFIX = ('eval_', 'gen_', 'release_')     # release_: vla.py --release_every_h (automatic HF releases)
+_ARG_NOISE_PREFIX = ('eval_', 'gen_', 'txt_', 'release_')   # txt_: TXT-SAMPLE length; release_: --release_every_h
 
 
 def _noise(k):
