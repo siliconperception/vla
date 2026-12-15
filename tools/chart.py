@@ -69,7 +69,7 @@ parser.add_argument('--outliers', default=False, action='store_true',
                          'the body of the run reaches at least half the height of the loss and '
                          'grad panels, so the startup transient does not set their scale, and the SHARP '
                          'panel is capped at --lam_max')
-parser.add_argument('--lam_max', default=50.0, type=float,
+parser.add_argument('--lam_max', default=20.0, type=float,
                     help='the SHARP panel\'s y-axis top (lam), so probe spikes do not set its scale; --outliers shows all')
 parser.add_argument('--sigma', default=0.0, type=float,
                     help='cap the grad and dff_std panels at the median + N standard deviations '
