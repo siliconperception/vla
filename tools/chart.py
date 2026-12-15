@@ -21,7 +21,8 @@
 # Chart a vla.py log: every STEP column, the eval lines, and the restarts.
 #
 # Panels (each drawn only when the log has its data):
-#   restarts   a lane of labels: the arguments each restart changed (ARGS lines)
+#   restarts   a lane of labels: the step each NaN restart halted at (--arg_restarts: also the arguments each
+#              restart changed, ARGS lines)
 #   loss       training loss (dots), EVAL clean / median, EVALW cold / warm, only for the corpora the run
 #              trains on (--mix of the latest ARGS); best EVAL starred and listed below the legend, last EVAL annotated.
 #              A run that trains on a limited vocabulary (--target_softmax / --target_loss, vla.py) draws the
@@ -40,7 +41,10 @@
 #              with a dotted line at each task's chance (20, 25, 50)
 #   sharp      SHARP lam: the raw top Hessian eigenvalue of one training window's loss (the sharpness), and 2/lr
 # --view default draws restarts, loss, optimizer, other, babylm and sharp; --view all draws every panel.
-# A dotted vertical line marks every restart (STARTUP) that changed the training on every panel (--all_restarts: all).
+# A dotted vertical line on every panel marks each restart (STARTUP) after a NaN: vla.py's '*** HALT: non-finite'
+# in log/exp.<run>.out (and the .out of each run a --load came from), then longrun.sh's resume from the last
+# checkpoint; data dependent, so the run recovers. --arg_restarts: also the restarts that changed a training
+# argument; --all_restarts: every restart.
 # Under the step axis: the training time (wall clock between STEP lines, stops and restarts left out).
 
 import argparse
@@ -75,8 +79,10 @@ parser.add_argument('--smooth', default=20, type=int,
 parser.add_argument('--no-restarts', dest='restarts', default=True, action='store_false',
                     help='do not mark the restarts')
 parser.add_argument('--all_restarts', default=False, action='store_true',
-                    help='mark every restart; by default only those that changed a training argument (not a '
-                         'plain resume, nor one that changed only evals, generation, logging or releases)')
+                    help='mark every restart; by default only the resumes after a NaN (HALT in the .out)')
+parser.add_argument('--arg_restarts', default=False, action='store_true',
+                    help='also mark the restarts that changed a training argument (not a plain resume, nor one '
+                         'that changed only evals, generation, logging or releases)')
 parser.add_argument('--constants', default=False, action='store_true',
                     help='draw STEP columns that are constant over the plotted range (default: not drawn, value in the header)')
 parser.add_argument('--view', default='default', choices=['default', 'all'],
@@ -124,6 +130,38 @@ gs_pat = re.compile(r'^GENSCORE\s+step\s+(\d+).*?nats\s+' + _NUM + r'\s+fluency\
 eg_pat = re.compile(r'^EVALG\s+step\s+(\d+)\s+corpus\s+(\S+).*?\snats\s+' + _NUM + r'.*?fluency\s+'
                     + _NUM + '%')
 st_pat = re.compile(r'^STARTUP\s+step\s+(\d+)')
+halt_pat = re.compile(r'^\*\*\* HALT: non-finite \w+ at step (\d+)')
+
+
+def _nan_resumes(fn, argsets):
+    """{resume step: halted step}: a STARTUP that follows a '*** HALT: non-finite' in the .out of this log and of
+    every run a --load came from (log/exp.<name>.out next to this log)."""
+    d = os.path.dirname(fn) or '.'
+    outs = [fn + '.out']
+    for a in argsets:
+        ld = (a or {}).get('load', '').strip(chr(39) + '"')
+        if ld.endswith('.pt'):
+            o = os.path.join(d, 'exp.' + os.path.basename(ld)[:-3] + '.out')
+            if o not in outs:
+                outs.append(o)
+    res = {}
+    for o in outs:
+        try:
+            f = open(o, errors='replace')
+        except OSError:
+            continue
+        halt = None
+        with f:
+            for l in f:
+                m = halt_pat.match(l)
+                if m:
+                    halt = int(m.group(1))
+                    continue
+                m = st_pat.match(l)
+                if m and halt is not None:
+                    res[int(m.group(1))] = halt
+                    halt = None
+    return res
 dw_pat = re.compile(r'^DW\s+step\s+(\d+)\s+K\s+(\d+)\s+(.*)')
 sh_pat = re.compile(r'^SHARP\s+step\s+(\d+).*?\blam\s+' + _NUM + r'.*?2/lr\s+' + _NUM + r'.*?eta\*lam\s+' + _NUM
                     + r'\s+limit\s+' + _NUM + r'(?:.*?\|\s*lr\s+' + _NUM + r'\s+->\s+' + _NUM + r'(?:.*?\(target\s+' + _NUM + r')?)?')
@@ -307,14 +345,20 @@ def parselog(fn):
     cols = {k: np.array([r.get(k, np.nan) for r in rows], dtype=float)[args.head:] for k in keys}
     restarts = []                               # (step, ['arg old→new', ...])
     defaults = _vla_defaults()                  # a flag new since the earlier launch, at its default: no change
+    nan = _nan_resumes(fn, argsets)             # resume step -> the step that went non-finite
     for j, (s, b) in enumerate(starts):
         changed = []
         a = starts[j - 1][1] if j else None
         if a is not None and b is not None:
             changed = [f'{k} {b[k].strip(chr(39))}' for k in b
                        if not _noise(k) and a.get(k, defaults.get(k)) != b[k]]
-        if changed or args.all_restarts:        # a plain resume, or one that changed only evals or logging,
-            restarts.append((s, changed))       # does not change the training: not drawn
+        h = nan.get(int(s))
+        if h is not None:
+            changed = [f'NaN at {h:,}'] + changed
+        # default: only the resumes after a NaN (data dependent: the run recovers); a plain resume, or one that
+        # changed only evals or logging, does not change the training: drawn only with --all_restarts
+        if h is not None or args.all_restarts or (args.arg_restarts and changed):
+            restarts.append((s, changed))
     return dict(step=np.array(steps, dtype=float)[args.head:], wall=np.array(walls)[args.head:],
                 cols=cols, ev=ev, evw=evw, evb=evb, gs=np.array(gs, dtype=float).reshape(-1, 5),
                 eg=eg, restarts=restarts, dw=dict(sorted(dw.items())),
@@ -871,7 +915,8 @@ if restarts:
         ax.text(s, 0.08, label, rotation=90, va='bottom', ha='center', fontsize=6.5,
                 color='#e0e0e0')
     ax.set_ylim(0, 1)
-    ax.set_title('restarts: arguments changed', fontsize=8, loc='left', pad=2)
+    ax.set_title('restarts: arguments changed' if args.arg_restarts or args.all_restarts else
+                 'restarts after a NaN (resumed from the last checkpoint)', fontsize=8, loc='left', pad=2)
 
 # x axis, title ------------------------------------------------------------------------------
 last = panels[-1]
