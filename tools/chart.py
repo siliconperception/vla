@@ -38,7 +38,7 @@
 #              (left, log) and r net move / path length (right; dotted, with the 1/sqrt(K) jitter floor)
 #   babylm     eval accuracy %: EVALBL macro per BabyLM suite (blimp, supplement, ewok, entity; circles, ema solid,
 #              live dashed) and EVALSB acc per standard benchmark (hellaswag, arc, piqa, winogrande, mmlu; squares),
-#              with a dotted line at each task's chance (20, 25, 50)
+#              with a dotted line at each task's chance (20, 25, 50); GENSCORE fluency % (rolling 15) on the right axis
 #   sharp      SHARP lam: the raw top Hessian eigenvalue of one training window's loss (the sharpness), and 2/lr
 # --view default draws restarts, loss, optimizer, other, babylm and sharp; --view all draws every panel.
 # A dotted vertical line on every panel marks each restart (STARTUP) after a NaN: vla.py's '*** HALT: non-finite'
@@ -866,6 +866,16 @@ if 'babylm' in axes:                            # EVALBL: macro accuracy per sui
     for x, y, t, c in ends:                         # bottom up: each label at least one line above the last
         ly = max(y, ly + gap)
         ax.text(x, ly, t, transform=tr, fontsize=7, color=c, va='center', clip_on=False)
+    if gs.size:                                     # GENSCORE fluency % on its own right axis (100 = held-out text)
+        t = twin(ax, '#ffb74d')
+        t.plot(gs[:, 0], gs[:, 2], '.', color='#ffb74d', markersize=1.5, alpha=0.3)
+        rx, ry = roll(gs[:, 0], gs[:, 2], 15)
+        hs += t.plot(rx, ry, '-', color='#ffb74d', linewidth=1.2, alpha=0.9, label='GENSCORE fluency % (15, right)')
+        t.axhline(100, color='#ffb74d', linestyle=':', linewidth=0.7, alpha=0.5)
+        ok = gs[:, 2][np.isfinite(gs[:, 2])]
+        if ok.size:
+            t.set_ylim(0, max(110, np.percentile(ok, 99) * 1.1))
+        t.set_ylabel('fluency %', fontsize=9)
     ax.legend(handles=hs, loc="upper left", fontsize=7, framealpha=0.3, ncol=min(6, len(hs)))  # headroom above keeps it off the points
     ax.set_title('EVAL accuracy %: BabyLM suites (EVALBL macro, circles) and standard benchmarks (EVALSB acc, '
                  f'squares); dotted: chance {", ".join(f"{x:g}" for x in cs)}', fontsize=8, loc='left', pad=2)
