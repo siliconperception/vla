@@ -5558,6 +5558,7 @@ def _model_graph(model):
     for r in rows:
         mb = re.match(r'cd\.(\d+)\.(mix\.0|out)$', r['name']) if cd is not None else None
         mg = re.match(r'cd\.(\d+)\.gates$', r['name']) if cd is not None else None
+        mq = re.match(r'cd\.(\d+)\.qkv$', r['name']) if cd is not None else None
         if mg and cd[int(mg.group(1))].qc_t:     # --cd_qkv_conv: after qkv, before the gates
             b = cd[int(mg.group(1))]
             Q = 3 * b.H * b.d
@@ -5584,7 +5585,9 @@ def _model_graph(model):
         if mb and mb.group(2) == 'out':          # ... and its memories, read before out
             b = cd[int(mb.group(1))]
             mem = (f'{b.H} heads of {b.d}x{b.d} per position: S = a S (I - b k k^T) + b v k^T, '
-                   f'read S q (S[t-1] from the state)')
+                   f'read S q (S[t-1] from the state); q, k L2-normalized (F.normalize)'
+                   + ('' if b.tau is not None or b.band or not b.lam.requires_grad
+                      else f'; params: the {b.H} learned base windows w_h'))
             if b.neg is not None:
                 mem += '; b in (0, 2) (--cd_neg)'
             if b.band:
@@ -5682,9 +5685,24 @@ def _model_graph(model):
             pass
         elif r['name'] == 'text_dec.lmhead' and model.text_dec.proj is None:   # --dec_pool: no module to list
             C = model.text_dec.lmhead.in_features
-            out.append(dict(name='text_dec (grid average)', op=f'mean over the {S}x{S} grid (--dec_pool, no weights; '
-                            '<NUL> logit masked off)', inp=f'{C}x{S}x{S}', out=f'{C}', tr=0, fr=0))
+            out.append(dict(name='text_dec (grid average)', op=f'AdaptiveAvgPool2d(1): the mean over the {S}x{S} grid '
+                            f'(--dec_pool, no weights' + ('; <NUL> logit masked off)' if model.text_dec.nul_id is not None
+                                                           else ')'), inp=f'{C}x{S}x{S}', out=f'{C}', tr=0, fr=0))
+        if mq and cd[int(mq.group(1))].res:      # the skip around the convs, before the memory reads u
+            out.append(dict(name=f'cd.{mq.group(1)} u = x + mix(x)', op='Add (residual)', inp=r['inp'],
+                            out=r['inp'], tr=0, fr=0))
+        if mg and cd[int(mg.group(1))].tau is None and not cd[int(mg.group(1))].ceil and not cd[int(mg.group(1))].band:
+            r = dict(r, op=r['op'] + ': per head b = sigmoid(g_b), a = exp(-(2/w_h) sigmoid(g_a))')
+        if getattr(model, 'onehot', False) and r['name'] == 'tok_embed':   # --byte_onehot: fixed identities
+            r = dict(r, op=f'one-hot: F.one_hot(byte, {model.vocab}) (a fixed {model.vocab}x{model.vocab} identity, '
+                           'no trained weights)', tr=0, fr=0)
+        if getattr(model, 'onehot', False) and r['name'] == 'text_dec.lmhead':
+            r = dict(r, op=f'identity: the {r["inp"]} channels are the byte logits (a fixed '
+                           f'{model.vocab}x{model.vocab} identity, no trained weights)', tr=0, fr=0)
         out.append(r)
+        if mb and mb.group(2) == 'out' and cd[int(mb.group(1))].mem_res:   # the skip around the memory
+            out.append(dict(name=f"cd.{mb.group(1)} x' = u + out", op='Add (residual)', inp=r['out'],
+                            out=r['out'], tr=0, fr=0))
         if model.cd is not None and model.grid_c1 is not None and r['name'] == f'grid_c1.{len(model.grid_c1) - 3}':
             out.append(dict(name='reshape, cd_G, cd_P', op=f'{G} -> {S}x{S} row-major, scale + shift per position',
                             inp=r['out'], out=f'{r["out"].split("x")[0]}x{S}x{S}',
@@ -5697,6 +5715,10 @@ def _model_graph(model):
                             out=f'{r["out"]}x{S}x{S}', tr=0, fr=0))
         if r['name'] == 'tok_embed' and getattr(model, 'cd_vec', False):   # --cd_vec: no grid until the blocks
             out.append(dict(name='(token vector)', op='RMSnorm', inp=r['out'], out=r['out'], tr=0, fr=0))
+        elif r['name'] == 'tok_embed' and getattr(model, 'onehot', False):   # RMSnorm of a one-hot: a constant
+            out.append(dict(name='(token grid)', op=f'x {math.sqrt(model.vocab):g}, a constant (RMSnorm of a one-hot: no '
+                            f'normalization in effect), expand 1x1 -> {S}x{S}',
+                            inp=r['out'], out=f'{r["out"]}x{S}x{S}', tr=0, fr=0))
         elif r['name'] == 'tok_embed':
             out.append(dict(name='(token grid)', op=f'RMSnorm, replicate 1x1 -> {S}x{S}',
                             inp=r['out'], out=f'{r["out"]}x{S}x{S}', tr=0, fr=0))
@@ -5781,8 +5803,10 @@ def _memory_summary(model):
 
 
 def _param_summary(model):
-    """Trainable/frozen parameter counts per top-level module, and the total."""
-    seen, rows = set(), []
+    """Trainable/frozen parameter counts per top-level module, and the total. --byte_onehot: the one-hot embedding
+    and the identity lm_head are not counted (fixed identities, no weights in effect)."""
+    onehot = getattr(model, 'onehot', False)
+    seen, rows = set(id(p) for p in model.pretrained_params()) if onehot else set(), []
     for name, mod in model.named_children():
         tr = fr = 0
         for p in mod.parameters():
@@ -5803,6 +5827,9 @@ def _param_summary(model):
     out.append(f'PARAMS  {"TOTAL":<{w}}  {t_tr:>13,}  {t_fr:>13,}  {t_tr + t_fr:>13,}')
     out.append(f'PARAMS  total {(t_tr + t_fr) / 1e6:.3f} M ({t_tr / 1e6:.3f} M trainable, '
                f'{t_fr / 1e6:.3f} M frozen), weights {(t_tr + t_fr) * 4 / 2**20:.1f} MiB at fp32')
+    if onehot:
+        out.append(f'PARAMS  (--byte_onehot: the one-hot embedding and the identity lm_head, {model.vocab}x{model.vocab} '
+                   'each, are fixed and not counted)')
     return out
 
 
