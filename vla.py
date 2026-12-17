@@ -563,6 +563,12 @@ parser.add_argument('--cd_no_gp', default=False, action=argparse.BooleanOptional
 parser.add_argument('--cd_mem_res', default=False, action=argparse.BooleanOptionalAction,
                     help='--cd_no_res: keep the add around the memory, x\' = u + out(S q) (a per-position '
                          'skip; the convs keep none)')
+parser.add_argument('--cd_mix_init', default='default', choices=['default', 'he'],
+                    help='--convdelta: init of the 3x3 convs in each block. default: PyTorch\'s (weight std '
+                         '1/sqrt(3 fan_in), bias uniform +-1/sqrt(fan_in)): each conv + ReLU shrinks the signal ~0.41x, '
+                         'so past ~4 convs the bias decides and units with a negative bias never fire (v789: 15%% '
+                         'dead, all in convs 5-9 of 9). he: Kaiming normal for ReLU (std sqrt(2/fan_in)), bias zero: '
+                         'the signal keeps its size through the stack. Init only (a --load keeps the weights)')
 parser.add_argument('--cd_act', default='relu', choices=['relu', 'silu'],
                     help='--convdelta: the activation after each 3x3 conv in a block: relu, or silu (x sigmoid(x): '
                          'smooth, its gradient never exactly 0, so a unit cannot die). Restored by --load')
@@ -2411,6 +2417,12 @@ class ConvDeltaBlock(nn.Module):
                                    (nn.Conv2d(C if j == 0 else Cm, Cm, 3, padding=1),
                                     nn.Identity() if no_bn else nn.BatchNorm2d(Cm, **bn),
                                     nn.SiLU() if act == 'silu' else nn.ReLU())])
+        if getattr(args, 'cd_mix_init', 'default') == 'he':   # --cd_mix_init he: Kaiming for ReLU, bias zero
+            with torch.no_grad():
+                for m in self.mix:
+                    if isinstance(m, nn.Conv2d):
+                        nn.init.kaiming_normal_(m.weight, mode='fan_in', nonlinearity='relu')
+                        m.bias.zero_()
         if mix_out:                  # --cd_mix_out: a 1x1 conv after the convs, starting as the identity
             self.mix.append(nn.Conv2d(Cm, C, 1))
             with torch.no_grad():
