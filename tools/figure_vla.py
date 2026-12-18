@@ -1,6 +1,6 @@
 """Draw docs/figures/vla_<model>.svg: one clock tick of a VLA model, 16:9 (1920 x 1080).
 
-usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760|v761|v765|v778] [--out OUT]
+usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760|v761|v765|v778|v791] [--out OUT]
 
 v498: recurrent CNN + two order-2 Legendre memories (4096, 64 ticks) + copy + recall attention, never
 reset. v499: no registers, the recall attention's ring is the whole state, reset at each example.
@@ -63,12 +63,16 @@ lm_head; trained as v760.
 v765: v761 on a 9x9 grid with 4 blocks of 9 convs each (--context 9 --convdelta 4 --cd_convs 9).
 v778: v760's model reading and writing bytes (--tokenizer byte --byte_onehot): the embedding a fixed one-hot
 256x256 (the identity) and the lm_head the identity (the 256 features of the grid mean are the byte logits), no
-target masking; trained on FineWeb by plain SGD, the lr ramped 0 -> 0.2 over 10K steps, then held."""
+target masking; trained on FineWeb by plain SGD, the lr ramped 0 -> 0.2 over 10K steps, then held.
+v791: v778 with 4 blocks of 9 convs (--convdelta 4 --cd_convs 9: every output of a block's convs depends on every
+input position of the 9x9 grid) and 21 heads of 24 per position (the same 3,919,104 memory values as v778's 7 x
+12), the convs He-initialized (--cd_mix_init he), every base window starting at 1 tick with no penalty on the
+windows (--cd_windows 1:1 --tau_pl 0); the lr ramped 0 -> 1.0 over 1M steps, then held."""
 import argparse
 import re
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760', 'v761', 'v765', 'v778'))
+ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760', 'v761', 'v765', 'v778', 'v791'))
 ap.add_argument('--out', default=None)
 a = ap.parse_args()
 NAME = a.model                            # the title and file name
@@ -76,6 +80,9 @@ if a.model == 'v541':
     a.model = 'v540'                      # same model as v540
 if a.model in ('v594', 'v597'):
     a.model = 'v592'                      # same model as v592
+V791 = a.model == 'v791'                  # v778 with 4 blocks of 9 convs, 21 heads, windows from 1, He init
+if V791:
+    a.model = 'v778'
 V778 = a.model == 'v778'                  # v760's model on bytes: one-hot embedding, identity lm_head
 if V778:
     a.model = 'v760'
@@ -640,6 +647,8 @@ def draw_v536():
     if V761:
         NC = 9 if V765 else 7
     NB = (4 if V765 else 5) if V761 else 7 if DF or R9 or V2 else 3 if NT else 6   # --convdelta: blocks
+    if V791:
+        NB, NC = 4, 9
     CC = 256 if DF or R9 or V2 else 384   # --c_context
     text(30, 38, f'VLA {NAME} — one clock tick (40 ms): a ConvDelta language model, {NB} blocks of per-tick convs, '
          'each followed by a gated delta-rule memory per grid position' if R9 else
@@ -1042,7 +1051,7 @@ def draw_v536():
     if DF:                                # the memory first: x goes straight to the projections
         pass
     elif NT:                              # no time conv: x goes straight to the convs
-        cx_, st_ = (140, 66) if MO else (132, 48) if V765 else (132, 58) if V761 else (150, 72)
+        cx_, st_ = (140, 66) if MO else (132, 48) if V765 or V791 else (132, 58) if V761 else (150, 72)
         for j in range(NC):
             line([(110 if not j else cx_ - st_ + 40, CYb), (cx_, CYb)])
             box(cx_, CYb - 80, 40, 160, COL['cnn'], ['conv 3×3 · BN · ReLU'], size=11, vertical=True)
@@ -1055,10 +1064,10 @@ def draw_v536():
             line([(cx_ - 32, CYb), (740, CYb)], arrow=False)
         else:
             if V2:                        # then the 1x1, inside the skip
-                line([(cx_ - 32, CYb), (cx_, CYb)])
+                line([(cx_ - (st_ - 40), CYb), (cx_, CYb)])
                 box(cx_, CYb - 80, 40, 160, COL['lin'], ['1×1 conv (linear)'], size=11, vertical=True)
-                cx_ += 72
-            line([(cx_ - 32, CYb), (663, CYb)])
+                cx_ += st_
+            line([(cx_ - (st_ - 40), CYb), (663, CYb)])
             line([(110, CYb), (110, CYb + 110), (680, CYb + 110), (680, CYb + 18)])
     else:
         line([(110, CYb), (140, CYb)])
@@ -1312,6 +1321,17 @@ def draw_v536():
                   .replace('SGD, lr ramped to 1/λ₀ then held', 'SGD, lr ramped to 0.2 then held')
                   .replace('>the sampled token → the next tick', '>the sampled byte → the next tick')
                   .replace('a ConvDelta language model,', 'a byte-level ConvDelta language model,')
+                  for o in out]
+    if V791:                              # 4 blocks of 9 convs, 21 heads, windows from 1, He init, lr 0 -> 1.0
+        out[:] = [o.replace('81×12×24×24', '81×21×24×24').replace('H 12 heads', 'H 21 heads')
+                  .replace('H = 12 heads', 'H = 21 heads').replace('per position: 12 heads × 24', 'per position: 21 heads × 24')
+                  .replace('81 × 12 × 24×24 = 559,872', '81 × 21 × 24×24 = 979,776')
+                  .replace('81 × 12 small', '81 × 21 small').replace('all 7 have this structure', 'all 4 have this structure')
+                  .replace('23.52M trainable', '23.91M trainable')
+                  .replace('SGD, lr ramped to 0.2 then held', 'SGD, lr ramped 0 → 1.0 over 1M steps, then held')
+                  .replace('starting log-spaced over the heads: 1 … 64 ticks, pulled toward a power-law spread',
+                           'all starting at 1 tick, free (no penalty)')
+                  .replace('conv 3×3 + ReLU (no BatchNorm)', 'conv 3×3 + ReLU (no BatchNorm; He init, bias 0)')
                   for o in out]
     open(a.out or f'docs/figures/vla_{NAME}.svg', 'w').write('\n'.join(out))
 
