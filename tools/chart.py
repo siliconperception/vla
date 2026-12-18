@@ -657,10 +657,8 @@ if 'optimizer' in axes:
     if ga:
         ga = np.concatenate(ga)
         top = ylim_top(ga, 'grad')
-        if top:                         # room below the curve (35 % of its span), so the lower-right legend is clear
-            g = ga[np.isfinite(ga)]
-            lo = float(np.percentile(g, 1))
-            ax.set_ylim(lo - 0.35 * (top - lo), top)   # not from 0: a STEP grad is a mean over --monitor updates
+        if top:                         # from 0, with room on top (30 %) for the upper-right legend
+            ax.set_ylim(0, top * 1.3)
     style(ax, 'grad norm', 'y')
     ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda y, _: f'{y:g}' if y >= 0 else ''))  # no ticks <0
     if 'lr' in cols:
@@ -668,10 +666,10 @@ if 'optimizer' in axes:
         hs += t.plot(step, cols['lr'], '-', color=CONTROL, linewidth=1.0, label='lr')
         lp = cols['lr'][np.isfinite(cols['lr']) & (cols['lr'] > 0)]
         if lp.size:                     # linear: the schedules are piecewise linear (ramp, hold)
-            t.set_ylim(0, lp.max() * 1.15)
+            t.set_ylim(0, lp.max() * 1.45)   # the held lr sits under the legend, not through it
         t.set_ylabel('lr', fontsize=9)
         t.yaxis.set_major_formatter(ticker.FormatStrFormatter('%g'))
-    legend(ax, hs, 'lower right')
+    legend(ax, hs, 'upper right')
 
 # state --------------------------------------------------------------------------------------
 if 'state' in axes:
@@ -808,6 +806,8 @@ if 'other' in axes:
             lo, hi = float(v.min()), float(v.max())
             r = (hi - lo) or abs(hi) or 1.0
             a_.set_ylim(lo - 0.35 * r, hi + 0.08 * r)
+            if ks == ['beta']:          # beta = sigmoid(.): its natural range
+                a_.set_ylim(0, 1)
     legend(ax, hs, 'lower right')
 
 # DW: weight movement per group ----------------------------------------------------------------
