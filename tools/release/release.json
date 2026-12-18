@@ -1,9 +1,9 @@
 {
- "version": "v760",
- "tag": "v760",
+ "version": "v791",
+ "tag": "v791",
  "hf_repo": "siliconperception/vla",
- "run": "v760_cd7x5_fwedu_pl06_rp1_sgd_mom0_auto100k_1lam_hold_h12d24_nobn_decpool_dw",
- "primary": "fwedu",
+ "run": "v791_byte_4x9_he_lr10",
+ "primary": "fineweb",
  "rows": 16,
  "tokens_per_update": 4096,
  "note": "identity of the full release (weight-independent); metrics.json on Hugging Face holds everything that changes with the weights"

@@ -45,6 +45,8 @@ def card_fields(m):
          'LR_END': f'{m["training"]["lr"]:.3g}', 'TAU_MEAN': f'{m["training"]["tau_mean"]:,.0f}',
          'EMA_GAIN': (f'{m["training"]["ema_gain"][0]:.2f} to {m["training"]["ema_gain"][1]:.2f}'
                       if m['training'].get('ema_gain') else 'n/a'),
+         'FW_BPB': f'{s["fineweb"]["nats"] / 0.6931471805599453:.3f}', 'FWEDU_BPB': f'{s["fwedu"]["nats"] / 0.6931471805599453:.3f}',
+         'BABY_BPB': f'{s["babylmdev"]["nats"] / 0.6931471805599453:.3f}',
          'WINDOWS_RANGE': f'{g2(m["windows_range"][0])} … {g2(m["windows_range"][1])}'}
     W = m['windows']
     tab = ['| block | ' + ' | '.join(f'h {h + 1}' for h in range(len(W[0]))) + ' |', '|---|' + '---|' * len(W[0])]
