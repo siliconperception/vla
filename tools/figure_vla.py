@@ -763,7 +763,7 @@ def draw_v536():
         box(480, CY - 120, 44, 240, COL['gate'], ['per position: × G + P'], size=11, vertical=True)
         x0 = 560
         line([(524, CY), (x0, CY)])
-    BW, GAP = (96, 8) if DF else (196 + 11 * (NC - 7), 24) if V761 else (134 + (11 * max(0, NC - 5) if V2 else 0), 12) if R9 or V2 else (220, 20) if NT else (100, 20)
+    BW, GAP = (96, 8) if DF else (196 + 11 * (NC - 7), 24) if V761 else (134 + ((11 * (NC - 5) + 12) if V2 and NC > 5 else 0), 12) if R9 or V2 else (220, 20) if NT else (100, 20)
     for i in range(NB):                                   # the blocks
         bx = x0 + i * (BW + GAP)
         if V761:                                          # copy, 7 convs + 1x1 with a skip, memory, grid mean
@@ -808,7 +808,7 @@ def draw_v536():
             line([(bx, CY), (bx + 12, CY)], arrow=False)
             dot(bx + 8, CY)
             sp_, cw_ = (11, 8) if NC > 3 else (14, 10)
-            d = sp_ * max(0, NC - 5)                      # more than 5 convs push the add, Δ and S right
+            d = sp_ * (NC - 5) + 12 if NC > 5 else 0      # more than 5 convs push the add, Δ and S right (with a gap after the 1x1)
             for j in range(NC):
                 box(bx + 12 + sp_ * j, CY - 50, cw_, 100, COL['cnn'], rx=1)
             box(bx + 12 + sp_ * NC, CY - 50, 7 if NC > 3 else 8, 100, COL['lin'], rx=1)
@@ -828,7 +828,12 @@ def draw_v536():
             text(bx + d + 111, CY + 80, 'S', 11, weight='bold')
             line([(bx + d + 108, CY + 11), (bx + d + 108, CY + 62)])
             line([(bx + d + 115, CY + 62), (bx + d + 115, CY + 13)], dash=True, color='#757575')
-            text(bx + 40 + d // 2, CY + 72, f'{NC} × conv, 1×1', 9.5, fill=COL['soft'])
+            if NC > 5:                                    # spell it out: NC conv 3x3 + ReLU, then the one 1x1
+                cxm = bx + 12 + (sp_ * NC + 7) / 2
+                text(cxm, CY + 68, f'{NC} × (conv 3×3 + ReLU)', 9.5, fill=COL['soft'])
+                text(cxm, CY + 81, 'then 1 × conv 1×1', 9.5, fill=COL['soft'])
+            else:
+                text(bx + 40 + d // 2, CY + 72, f'{NC} × conv, 1×1', 9.5, fill=COL['soft'])
             text(bx + BW / 2, CY + 118, '49×6×32×32', 9, fill=COL['soft'])
             continue
         if R9:                                            # 7 convs, then the memory and its add
