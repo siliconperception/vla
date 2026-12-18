@@ -1021,6 +1021,11 @@ parser.add_argument('--wd_mem',     default=True, action=argparse.BooleanOptiona
                          'block\'s base windows lam (decay pulls them to 1 tick) and its gate biases')
 parser.add_argument('--run_steps',  default=None, type=int, help='stop after N steps of this run')
 parser.add_argument('--seed',       default=None, type=int)
+parser.add_argument('--data_seed',  default=None, type=int,
+                    help='seed of the training data order (the shuffle). Default: --seed on a fresh run, and a new random '
+                         'seed on every --load (printed): the data stream always restarts at the top of its permutation, '
+                         'so a resume with the old seed would replay the same documents (and a data-triggered NaN '
+                         'would recur at the same step after every automatic resume)')
 parser.add_argument('--device',     default=None)
 # checkpoint / log
 parser.add_argument('--load',       default=None, help='resume from a checkpoint')
@@ -4483,6 +4488,14 @@ def _load_corpus(name, streaming, shards=None):
             time.sleep(300)
 
 
+# the data order: --data_seed, else --seed on a fresh run and a new random seed on a resume (the stream does not
+# skip to where the loaded run was, so the old seed would replay its documents)
+_DATA_SEED = (args.data_seed if args.data_seed is not None else
+              int.from_bytes(os.urandom(4), 'big') % (1 << 31) if _start_step else args.seed)
+print(f'data seed {_DATA_SEED}' + ('' if args.data_seed is not None or not _start_step else
+                                   f' (random: a resume from step {_start_step}; --data_seed to fix it)'), flush=True)
+
+
 def _make_iter(ds, streaming, seed, shuffle=True):
     split = ds['train']
     if not shuffle:
@@ -5066,7 +5079,7 @@ def worker(stop, q, datasets):
     clip_qs = {}
 
     def text_builder(name, ds, cq):
-        it, lock = [_make_iter(ds, args.streaming, args.seed, args.shuffle)], threading.Lock()
+        it, lock = [_make_iter(ds, args.streaming, _DATA_SEED, args.shuffle)], threading.Lock()
 
         def next_example():
             with lock:
@@ -5075,8 +5088,8 @@ def worker(stop, q, datasets):
                 except StopIteration:
                     _epoch[name] += 1
                     print(f'EPOCH {name} -> {_epoch[name]} (reshuffle seed '
-                          f'{args.seed + _epoch[name]})', flush=True)
-                    it[0] = _make_iter(ds, args.streaming, args.seed + _epoch[name], args.shuffle)
+                          f'{_DATA_SEED + _epoch[name]})', flush=True)
+                    it[0] = _make_iter(ds, args.streaming, _DATA_SEED + _epoch[name], args.shuffle)
                     return next(it[0])
 
         def build():
