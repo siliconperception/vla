@@ -1015,6 +1015,18 @@ fig.suptitle(head + '\n' + '   ·   '.join(facts), fontsize=10, x=0.01, ha='left
 fig.subplots_adjust(left=0.055, right=0.88, top=1 - 0.75 / fig.get_figheight(),
                     bottom=(0.45 + _extra_bottom) / fig.get_figheight())
 
+for a_ in fig.axes:                                 # every linear y axis starts at 0 (unless its data go below 0)
+    if a_.get_yscale() != 'linear' or not a_.get_visible() or a_.name != 'rectilinear':
+        continue
+    lo, hi = a_.get_ylim()
+    ys = [np.asarray(l.get_ydata(), dtype=float) for l in a_.lines if np.size(l.get_ydata())]
+    ys += [c.get_offsets()[:, 1].astype(float) for c in a_.collections if hasattr(c, 'get_offsets') and len(c.get_offsets())]
+    dmin = min((np.nanmin(y) for y in ys if np.isfinite(y).any()), default=0.0)
+    if hi > 0 and dmin >= 0:
+        a_.set_ylim(0.0, hi)
+    elif hi > 0 and dmin < 0 <= lo:
+        a_.set_ylim(dmin, hi)
+
 if args.save:
     fig.savefig(args.save, dpi=args.dpi, facecolor=fig.get_facecolor())
     print('wrote', args.save)
