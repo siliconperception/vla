@@ -31,7 +31,7 @@ written by the gated delta rule and read by a query. Each head forgets over a le
 1 tick and now {{WINDOWS_RANGE}} ticks, which the input can halve or stretch without limit, byte by byte. Every
 tick the model reads one byte, updates its memories, and the average of the last block's grid is the next byte's
 256 logits: there is no output layer. The state, the memories and a 3-tick buffer of their inputs, is 5.4 M values
-that never grow.
+that never grow. It is trained completely from scratch, in one run on a single consumer GPU (an NVIDIA RTX 4090), so the results are broadly reproducible.
 
 It is the text-trained core of a vision-language-action design. Most commercial applications for autonomous,
 agile robots do not require superintelligence; they need conversational common sense, grounded in and modulated by

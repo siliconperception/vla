@@ -7,7 +7,7 @@ follow, each nine 3 × 3 convolutions with ReLU (no normalization; nine are enou
 every other) and a 1 × 1 around a skip, then an associative memory at every grid position (21 heads of 24 × 24)
 written by the gated delta rule, each head forgetting over its own learned time scale (all started at 1 tick,
 which the input can halve or stretch without limit). Every clock tick the model reads one byte, updates its
-memories, and the average of the last block's grid is the next byte's 256 logits.
+memories, and the average of the last block's grid is the next byte's 256 logits. It is trained completely from scratch, in one run on a single consumer GPU (an NVIDIA RTX 4090), so the results are broadly reproducible.
 
 Most commercial applications for autonomous, agile robots do not require superintelligence. They need
 conversational common sense, grounded in and modulated by what the device perceives: sound, video, touch. To

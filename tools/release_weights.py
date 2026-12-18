@@ -47,10 +47,10 @@ ap.add_argument('--src', default=os.path.join(ROOT, 'tools', 'release'), help='r
 ap.add_argument('--ema', default=300, type=int, help='running average to publish (--weight_ema time constant)')
 ap.add_argument('--eval_json', default=None, help='reuse this --eval_json output instead of running the evals')
 ap.add_argument('--samples_pick', default='1,2,3,4,5', help='which of the 5 prompts go on the card (1-based)')
-ap.add_argument('--n_prompt', type=int, default=200, help='tokens generated after each prompt')
+ap.add_argument('--n_prompt', type=int, default=None, help='tokens generated after each prompt (default: release.json n_prompt, else 200)')
 ap.add_argument('--sentences', type=int, default=5, help='sentences kept per prompted sample on the card')
 ap.add_argument('--null', type=int, default=6, help='samples generated from <NUL> alone (no prompt)')
-ap.add_argument('--n_null', type=int, default=400, help='tokens per <NUL> sample')
+ap.add_argument('--n_null', type=int, default=None, help='tokens per <NUL> sample (default: release.json n_null, else 400)')
 ap.add_argument('--bench', type=int, default=1000, help='benchmark items each, when they must run on the CPU')
 ap.add_argument('--since', type=int, default=None, help='health check: log lines after this step (default: the '
                                                         'step of the metrics.json on Hugging Face, else 0)')
@@ -75,6 +75,8 @@ if not a.meta_only and not (a.ckpt and a.log):
 
 rel = json.load(open(os.path.join(a.src, 'release.json')))
 PRIMARY = rel.get('primary', 'fineweb')
+a.n_prompt = a.n_prompt or rel.get('n_prompt', 200)     # a byte model writes more ticks per word
+a.n_null = a.n_null or rel.get('n_null', 400)
 os.makedirs(a.out, exist_ok=True)
 work = os.path.join(a.out, '.work')
 os.makedirs(work, exist_ok=True)
