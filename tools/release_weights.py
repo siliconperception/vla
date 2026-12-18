@@ -20,7 +20,8 @@ the running average (--ema); CPU evals (FineWeb, FineWeb-Edu, BabyLM dev; --eval
 BabyLM suite and benchmarks from the trainer's own GPU evals at this step (CPU only if missing); samples (fixed
 prompts, seed 1, plus --null samples from <NUL> alone, seeds 1..N); metrics.json; the log cut at the step and the
 chart drawn from it; the card; the weights. With --push: only if the primary corpus (release.json "primary", the
-one the run trains on) beats the metrics.json now on Hugging Face (same version), then one commit,
+one the run trains on) beats the metrics.json now on Hugging Face (same version; when Hugging Face holds another
+version, the first weights of this one go up without a score to beat), then one commit,
 super_squash_history, and a --pretrained eval that must reproduce metrics.json exactly; on a mismatch the previous
 files are uploaded again.
 
@@ -426,9 +427,11 @@ if not a.push:
     raise SystemExit(0)
 
 # 5. publish -----------------------------------------------------------------------------------------------------
-if not a.force:
-    if cur is None or cur.get('version') != rel['version']:
-        sys.exit('not published: the Hugging Face repo does not hold this version yet (full release first)')
+if not a.force and (cur is None or cur.get('version') != rel['version']):
+    # the first weights of a new full release (release.json, committed with its docs): no score to beat yet;
+    # the checkpoint was already checked to be from release.json's run
+    log(f'first push of {rel["version"]} to {REPO}' + (f': replacing {cur.get("version")} (step {cur.get("step")})' if cur else ''))
+elif not a.force:
     prev = cur['scores'].get(cur.get('primary', 'fineweb'), {}).get('nats', math.inf)
     if m['scores'][PRIMARY]['nats'] >= prev:
         log(f'not published: {PRIMARY} {m["scores"][PRIMARY]["nats"]} does not beat the published {prev} '
