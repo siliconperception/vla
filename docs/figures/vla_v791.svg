@@ -18,8 +18,8 @@
 <rect x="410" y="280" width="40" height="240" rx="3" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
 <text x="434.0" y="400.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 434.0 400.0)">ctx_cat 1×1 256 → 256</text>
 <path d="M 450,400 L 470,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="470" y="260" width="134" height="280" rx="8" fill="#f5f9ff" stroke="#212121" stroke-width="1.4"/>
-<text x="537.0" y="250" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">block 1</text>
+<rect x="470" y="260" width="178" height="280" rx="8" fill="#f5f9ff" stroke="#212121" stroke-width="1.4"/>
+<text x="559.0" y="250" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">block 1</text>
 <path d="M 470,400 L 482,400" fill="none" stroke="#212121" stroke-width="1.4"/>
 <circle cx="478" cy="400" r="3.2" fill="#212121"/>
 <rect x="482" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
@@ -32,120 +32,120 @@
 <rect x="559" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
 <rect x="570" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
 <rect x="581" y="350" width="7" height="100" rx="1" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
-<circle cx="552" cy="400" r="8" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
-<text x="552" y="404" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">+</text>
-<path d="M 478,400 L 478,332 L 552,332 L 552,390" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 560,400 L 570,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<circle cx="581" cy="400" r="11" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
-<text x="581" y="404" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">Δ</text>
-<path d="M 592,400 L 616,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="566" y="462" width="30" height="26" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
-<text x="581" y="480" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">S</text>
-<path d="M 578,411 L 578,462" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 585,462 L 585,413" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
-<text x="510" y="472" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#616161">9 × conv, 1×1</text>
-<text x="537.0" y="518" font-size="9" text-anchor="middle" font-weight="normal" fill="#616161">81×21×24×24</text>
-<rect x="616" y="260" width="134" height="280" rx="8" fill="#f5f9ff" stroke="#212121" stroke-width="1.4"/>
-<text x="683.0" y="250" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">block 2</text>
-<path d="M 616,400 L 628,400" fill="none" stroke="#212121" stroke-width="1.4"/>
-<circle cx="624" cy="400" r="3.2" fill="#212121"/>
-<rect x="628" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="639" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="650" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="661" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<circle cx="596" cy="400" r="8" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
+<text x="596" y="404" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">+</text>
+<path d="M 478,400 L 478,332 L 596,332 L 596,390" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<path d="M 604,400 L 614,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<circle cx="625" cy="400" r="11" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
+<text x="625" y="404" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">Δ</text>
+<path d="M 636,400 L 660,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="610" y="462" width="30" height="26" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
+<text x="625" y="480" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">S</text>
+<path d="M 622,411 L 622,462" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<path d="M 629,462 L 629,413" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
+<text x="532" y="472" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#616161">9 × conv, 1×1</text>
+<text x="559.0" y="518" font-size="9" text-anchor="middle" font-weight="normal" fill="#616161">81×21×24×24</text>
+<rect x="660" y="260" width="178" height="280" rx="8" fill="#f5f9ff" stroke="#212121" stroke-width="1.4"/>
+<text x="749.0" y="250" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">block 2</text>
+<path d="M 660,400 L 672,400" fill="none" stroke="#212121" stroke-width="1.4"/>
+<circle cx="668" cy="400" r="3.2" fill="#212121"/>
 <rect x="672" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
 <rect x="683" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
 <rect x="694" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
 <rect x="705" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
 <rect x="716" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="727" y="350" width="7" height="100" rx="1" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
-<circle cx="698" cy="400" r="8" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
-<text x="698" y="404" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">+</text>
-<path d="M 624,400 L 624,332 L 698,332 L 698,390" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 706,400 L 716,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<circle cx="727" cy="400" r="11" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
-<text x="727" y="404" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">Δ</text>
-<path d="M 738,400 L 762,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="712" y="462" width="30" height="26" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
-<text x="727" y="480" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">S</text>
-<path d="M 724,411 L 724,462" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 731,462 L 731,413" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
-<text x="656" y="472" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#616161">9 × conv, 1×1</text>
-<text x="683.0" y="518" font-size="9" text-anchor="middle" font-weight="normal" fill="#616161">81×21×24×24</text>
-<rect x="762" y="260" width="134" height="280" rx="8" fill="#f5f9ff" stroke="#212121" stroke-width="1.4"/>
-<text x="829.0" y="250" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">block 3</text>
-<path d="M 762,400 L 774,400" fill="none" stroke="#212121" stroke-width="1.4"/>
-<circle cx="770" cy="400" r="3.2" fill="#212121"/>
-<rect x="774" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="785" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="796" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="807" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="818" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="829" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="840" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="851" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="727" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="738" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="749" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="760" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="771" y="350" width="7" height="100" rx="1" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
+<circle cx="786" cy="400" r="8" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
+<text x="786" y="404" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">+</text>
+<path d="M 668,400 L 668,332 L 786,332 L 786,390" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<path d="M 794,400 L 804,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<circle cx="815" cy="400" r="11" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
+<text x="815" y="404" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">Δ</text>
+<path d="M 826,400 L 850,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="800" y="462" width="30" height="26" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
+<text x="815" y="480" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">S</text>
+<path d="M 812,411 L 812,462" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<path d="M 819,462 L 819,413" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
+<text x="722" y="472" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#616161">9 × conv, 1×1</text>
+<text x="749.0" y="518" font-size="9" text-anchor="middle" font-weight="normal" fill="#616161">81×21×24×24</text>
+<rect x="850" y="260" width="178" height="280" rx="8" fill="#f5f9ff" stroke="#212121" stroke-width="1.4"/>
+<text x="939.0" y="250" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">block 3</text>
+<path d="M 850,400 L 862,400" fill="none" stroke="#212121" stroke-width="1.4"/>
+<circle cx="858" cy="400" r="3.2" fill="#212121"/>
 <rect x="862" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="873" y="350" width="7" height="100" rx="1" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
-<circle cx="844" cy="400" r="8" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
-<text x="844" y="404" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">+</text>
-<path d="M 770,400 L 770,332 L 844,332 L 844,390" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 852,400 L 862,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<circle cx="873" cy="400" r="11" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
-<text x="873" y="404" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">Δ</text>
-<path d="M 884,400 L 908,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="858" y="462" width="30" height="26" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
-<text x="873" y="480" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">S</text>
-<path d="M 870,411 L 870,462" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 877,462 L 877,413" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
-<text x="802" y="472" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#616161">9 × conv, 1×1</text>
-<text x="829.0" y="518" font-size="9" text-anchor="middle" font-weight="normal" fill="#616161">81×21×24×24</text>
-<rect x="908" y="260" width="134" height="280" rx="8" fill="#f5f9ff" stroke="#212121" stroke-width="1.4"/>
-<text x="975.0" y="250" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">block 4</text>
-<path d="M 908,400 L 920,400" fill="none" stroke="#212121" stroke-width="1.4"/>
-<circle cx="916" cy="400" r="3.2" fill="#212121"/>
-<rect x="920" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="931" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="942" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="953" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="964" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="975" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="986" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="997" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="1008" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<rect x="1019" y="350" width="7" height="100" rx="1" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
-<circle cx="990" cy="400" r="8" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
-<text x="990" y="404" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">+</text>
-<path d="M 916,400 L 916,332 L 990,332 L 990,390" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 998,400 L 1008,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<circle cx="1019" cy="400" r="11" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
-<text x="1019" y="404" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">Δ</text>
-<path d="M 1030,400 L 1054,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="1004" y="462" width="30" height="26" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
-<text x="1019" y="480" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">S</text>
-<path d="M 1016,411 L 1016,462" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 1023,462 L 1023,413" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
-<text x="948" y="472" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#616161">9 × conv, 1×1</text>
-<text x="975.0" y="518" font-size="9" text-anchor="middle" font-weight="normal" fill="#616161">81×21×24×24</text>
-<text x="756.0" y="572" font-size="12" text-anchor="middle" font-weight="normal" fill="#424242">each block: u = x + 1×1(9 × (conv 3×3 + ReLU)), then x′ = u + (delta-rule memory Δ read)</text>
-<rect x="608" y="228" width="150" height="320" rx="12" fill="none" stroke="#e65100" stroke-width="2" stroke-dasharray="8,5"/>
-<text x="616" y="598" font-size="12" text-anchor="start" font-weight="bold" fill="#e65100">one block, zoomed in: pane B ▼</text>
-<path d="M 1042,400 L 1064,400" fill="none" stroke="#212121" stroke-width="1.4"/>
-<circle cx="1064" cy="400" r="3.2" fill="#212121"/>
-<text x="1068" y="390" font-size="13" text-anchor="start" font-weight="bold" fill="#212121">o</text>
-<path d="M 1064,400 L 1094,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<text x="1168" y="340" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">text_dec</text>
-<rect x="1094" y="350" width="134" height="100" rx="3" fill="#4dd0e1" stroke="#212121" stroke-width="1.2"/>
-<text x="1161.0" y="397.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">mean over 9×9 → 256</text>
-<text x="1161.0" y="411.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">no weights</text>
-<path d="M 1228,400 L 1256,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="1256" y="280" width="44" height="240" rx="3" fill="#e0e0e0" stroke="#212121" stroke-width="1.2"/>
-<rect x="1256" y="280" width="44" height="240" rx="3" fill="url(#hatch)" opacity="0.5"/>
-<text x="1282.0" y="400.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 1282.0 400.0)">lmhead 256 → 256 = I (fixed)</text>
-<path d="M 1300,400 L 1326,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="1326" y="370" width="110" height="60" rx="3" fill="#f48fb1" stroke="#212121" stroke-width="1.2"/>
-<text x="1381.0" y="397.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">softmax</text>
-<text x="1381.0" y="411.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">sample</text>
-<path d="M 1436,400 L 1458,400 L 1458,140 L 30,140 L 30,400 L 40,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="873" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="884" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="895" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="906" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="917" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="928" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="939" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="950" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="961" y="350" width="7" height="100" rx="1" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
+<circle cx="976" cy="400" r="8" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
+<text x="976" y="404" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">+</text>
+<path d="M 858,400 L 858,332 L 976,332 L 976,390" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<path d="M 984,400 L 994,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<circle cx="1005" cy="400" r="11" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
+<text x="1005" y="404" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">Δ</text>
+<path d="M 1016,400 L 1040,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="990" y="462" width="30" height="26" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
+<text x="1005" y="480" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">S</text>
+<path d="M 1002,411 L 1002,462" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<path d="M 1009,462 L 1009,413" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
+<text x="912" y="472" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#616161">9 × conv, 1×1</text>
+<text x="939.0" y="518" font-size="9" text-anchor="middle" font-weight="normal" fill="#616161">81×21×24×24</text>
+<rect x="1040" y="260" width="178" height="280" rx="8" fill="#f5f9ff" stroke="#212121" stroke-width="1.4"/>
+<text x="1129.0" y="250" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">block 4</text>
+<path d="M 1040,400 L 1052,400" fill="none" stroke="#212121" stroke-width="1.4"/>
+<circle cx="1048" cy="400" r="3.2" fill="#212121"/>
+<rect x="1052" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="1063" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="1074" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="1085" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="1096" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="1107" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="1118" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="1129" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="1140" y="350" width="8" height="100" rx="1" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<rect x="1151" y="350" width="7" height="100" rx="1" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
+<circle cx="1166" cy="400" r="8" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
+<text x="1166" y="404" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">+</text>
+<path d="M 1048,400 L 1048,332 L 1166,332 L 1166,390" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<path d="M 1174,400 L 1184,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<circle cx="1195" cy="400" r="11" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
+<text x="1195" y="404" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">Δ</text>
+<path d="M 1206,400 L 1230,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="1180" y="462" width="30" height="26" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
+<text x="1195" y="480" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">S</text>
+<path d="M 1192,411 L 1192,462" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<path d="M 1199,462 L 1199,413" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
+<text x="1102" y="472" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#616161">9 × conv, 1×1</text>
+<text x="1129.0" y="518" font-size="9" text-anchor="middle" font-weight="normal" fill="#616161">81×21×24×24</text>
+<text x="844.0" y="572" font-size="12" text-anchor="middle" font-weight="normal" fill="#424242">each block: u = x + 1×1(9 × (conv 3×3 + ReLU)), then x′ = u + (delta-rule memory Δ read)</text>
+<rect x="652" y="228" width="194" height="320" rx="12" fill="none" stroke="#e65100" stroke-width="2" stroke-dasharray="8,5"/>
+<text x="660" y="598" font-size="12" text-anchor="start" font-weight="bold" fill="#e65100">one block, zoomed in: pane B ▼</text>
+<path d="M 1218,400 L 1240,400" fill="none" stroke="#212121" stroke-width="1.4"/>
+<circle cx="1240" cy="400" r="3.2" fill="#212121"/>
+<text x="1244" y="390" font-size="13" text-anchor="start" font-weight="bold" fill="#212121">o</text>
+<path d="M 1240,400 L 1270,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="1344" y="340" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">text_dec</text>
+<rect x="1270" y="350" width="134" height="100" rx="3" fill="#4dd0e1" stroke="#212121" stroke-width="1.2"/>
+<text x="1337.0" y="397.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">mean over 9×9 → 256</text>
+<text x="1337.0" y="411.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">no weights</text>
+<path d="M 1404,400 L 1432,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="1432" y="280" width="44" height="240" rx="3" fill="#e0e0e0" stroke="#212121" stroke-width="1.2"/>
+<rect x="1432" y="280" width="44" height="240" rx="3" fill="url(#hatch)" opacity="0.5"/>
+<text x="1458.0" y="400.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 1458.0 400.0)">lmhead 256 → 256 = I (fixed)</text>
+<path d="M 1476,400 L 1502,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="1502" y="370" width="110" height="60" rx="3" fill="#f48fb1" stroke="#212121" stroke-width="1.2"/>
+<text x="1557.0" y="397.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">softmax</text>
+<text x="1557.0" y="411.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">sample</text>
+<path d="M 1612,400 L 1634,400 L 1634,140 L 30,140 L 30,400 L 40,400" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
 <text x="1100" y="132" font-size="11" text-anchor="middle" font-weight="normal" fill="#616161">the sampled byte → the next tick's input (training: the dataset's)</text>
 <rect x="30" y="640" width="560" height="360" rx="8" fill="#fafafa" stroke="#bdbdbd"/>
 <text x="48" y="666" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">Legend</text>

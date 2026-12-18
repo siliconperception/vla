@@ -763,7 +763,7 @@ def draw_v536():
         box(480, CY - 120, 44, 240, COL['gate'], ['per position: × G + P'], size=11, vertical=True)
         x0 = 560
         line([(524, CY), (x0, CY)])
-    BW, GAP = (96, 8) if DF else (196 + 11 * (NC - 7), 24) if V761 else (134, 12) if R9 or V2 else (220, 20) if NT else (100, 20)
+    BW, GAP = (96, 8) if DF else (196 + 11 * (NC - 7), 24) if V761 else (134 + (11 * max(0, NC - 5) if V2 else 0), 12) if R9 or V2 else (220, 20) if NT else (100, 20)
     for i in range(NB):                                   # the blocks
         bx = x0 + i * (BW + GAP)
         if V761:                                          # copy, 7 convs + 1x1 with a skip, memory, grid mean
@@ -808,26 +808,27 @@ def draw_v536():
             line([(bx, CY), (bx + 12, CY)], arrow=False)
             dot(bx + 8, CY)
             sp_, cw_ = (11, 8) if NC > 3 else (14, 10)
+            d = sp_ * max(0, NC - 5)                      # more than 5 convs push the add, Δ and S right
             for j in range(NC):
                 box(bx + 12 + sp_ * j, CY - 50, cw_, 100, COL['cnn'], rx=1)
             box(bx + 12 + sp_ * NC, CY - 50, 7 if NC > 3 else 8, 100, COL['lin'], rx=1)
-            if bx + 20 + sp_ * NC < bx + 74:
-                line([(bx + 20 + sp_ * NC, CY), (bx + 74, CY)])
-            out.append(f'<circle cx="{bx + 82}" cy="{CY}" r="8" fill="#ffffff" stroke="{COL["ink"]}" '
+            if bx + 20 + sp_ * NC < bx + d + 74:
+                line([(bx + 20 + sp_ * NC, CY), (bx + d + 74, CY)])
+            out.append(f'<circle cx="{bx + d + 82}" cy="{CY}" r="8" fill="#ffffff" stroke="{COL["ink"]}" '
                        f'stroke-width="1.2"/>')
-            text(bx + 82, CY + 4, '+', 12, weight='bold')
-            line([(bx + 8, CY), (bx + 8, CY - 68), (bx + 82, CY - 68), (bx + 82, CY - 10)])
-            line([(bx + 90, CY), (bx + 100, CY)])
-            out.append(f'<circle cx="{bx + 111}" cy="{CY}" r="11" fill="{COL["lmu"]}" stroke="{COL["ink"]}" '
+            text(bx + d + 82, CY + 4, '+', 12, weight='bold')
+            line([(bx + 8, CY), (bx + 8, CY - 68), (bx + d + 82, CY - 68), (bx + d + 82, CY - 10)])
+            line([(bx + d + 90, CY), (bx + d + 100, CY)])
+            out.append(f'<circle cx="{bx + d + 111}" cy="{CY}" r="11" fill="{COL["lmu"]}" stroke="{COL["ink"]}" '
                        f'stroke-width="1.2"/>')
-            text(bx + 111, CY + 4, 'Δ', 11, weight='bold')
-            line([(bx + 122, CY), (bx + BW + GAP, CY)])
-            out.append(f'<rect x="{bx + 96}" y="{CY + 62}" width="30" height="26" fill="#ffffff" '
+            text(bx + d + 111, CY + 4, 'Δ', 11, weight='bold')
+            line([(bx + d + 122, CY), (bx + BW + GAP, CY)])
+            out.append(f'<rect x="{bx + d + 96}" y="{CY + 62}" width="30" height="26" fill="#ffffff" '
                        f'stroke="{COL["ink"]}" stroke-width="1.2"/>')
-            text(bx + 111, CY + 80, 'S', 11, weight='bold')
-            line([(bx + 108, CY + 11), (bx + 108, CY + 62)])
-            line([(bx + 115, CY + 62), (bx + 115, CY + 13)], dash=True, color='#757575')
-            text(bx + 40, CY + 72, f'{NC} × conv, 1×1', 9.5, fill=COL['soft'])
+            text(bx + d + 111, CY + 80, 'S', 11, weight='bold')
+            line([(bx + d + 108, CY + 11), (bx + d + 108, CY + 62)])
+            line([(bx + d + 115, CY + 62), (bx + d + 115, CY + 13)], dash=True, color='#757575')
+            text(bx + 40 + d // 2, CY + 72, f'{NC} × conv, 1×1', 9.5, fill=COL['soft'])
             text(bx + BW / 2, CY + 118, '49×6×32×32', 9, fill=COL['soft'])
             continue
         if R9:                                            # 7 convs, then the memory and its add
