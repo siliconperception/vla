@@ -780,24 +780,30 @@ if 'data' in axes:
 if 'other' in axes:
     ax = axes['other']
     hs = []
-    mags = {k: np.nanmedian(np.abs(cols[k])) for k in _other}
-    big = max(mags.values())
-    t = None
-    for i, k in enumerate(_other):
-        c = EV_COLORS[i % 5]
-        a_, lab = ax, k
-        if big and mags[k] < big / 20:          # an order of magnitude apart: right axis
-            t = t or twin(ax, '#bdbdbd')
-            a_, lab = t, k + ' (right)'
-        # drawn as the train loss is: the samples as fine dots, a rolling mean as a thin line
-        a_.plot(step, cols[k], '.', color=c, markersize=1, alpha=0.3)
-        rx, ry = roll(step, cols[k], args.smooth)
-        hs += a_.plot(rx, ry, '-', color=c, linewidth=1.0, alpha=0.8, label=lab)
+    # beta (the memories' write strength, in (0, 1)) always on its own right axis; of the rest, a column an
+    # order of magnitude below the largest goes on a second right axis
+    rest = [k for k in _other if k != 'beta']
+    mags = {k: np.nanmedian(np.abs(cols[k])) for k in rest}
+    big = max(mags.values()) if mags else 0
+    small = [k for k in rest if big and mags[k] < big / 20]
+    groups = [(ax, [k for k in rest if k not in small], '')]
+    if small:
+        groups.append((twin(ax, '#bdbdbd'), small, ' (right)'))
+    if 'beta' in _other:
+        groups.append((twin(ax, EV_COLORS[_other.index('beta') % 5], 0.06 if small else 0.0), ['beta'],
+                       ' (right, outer)' if small else ' (right)'))
+        groups[-1][0].set_ylabel('beta')
+    for a_, ks, sfx in groups:
+        for k in ks:
+            c = EV_COLORS[_other.index(k) % 5]
+            # drawn as the train loss is: the samples as fine dots, a rolling mean as a thin line
+            a_.plot(step, cols[k], '.', color=c, markersize=1, alpha=0.3)
+            rx, ry = roll(step, cols[k], args.smooth)
+            hs += a_.plot(rx, ry, '-', color=c, linewidth=1.0, alpha=0.8, label=k + sfx)
     style(ax, 'other STEP columns')
-    # a little room above, more below, so the lower-right legend sits under the data on both axes
-    for a_, ks in ((ax, [k for k in _other if not (big and mags[k] < big / 20)]),
-                   (t, [k for k in _other if big and mags[k] < big / 20])):
-        v = np.concatenate([cols[k][np.isfinite(cols[k])] for k in ks]) if a_ is not None and ks else np.array([])
+    # a little room above, more below, so the lower-right legend sits under the data on every axis
+    for a_, ks, _ in groups:
+        v = np.concatenate([cols[k][np.isfinite(cols[k])] for k in ks]) if ks else np.array([])
         if v.size:
             lo, hi = float(v.min()), float(v.max())
             r = (hi - lo) or abs(hi) or 1.0
