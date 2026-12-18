@@ -1022,10 +1022,14 @@ parser.add_argument('--wd_mem',     default=True, action=argparse.BooleanOptiona
 parser.add_argument('--run_steps',  default=None, type=int, help='stop after N steps of this run')
 parser.add_argument('--seed',       default=None, type=int)
 parser.add_argument('--data_seed',  default=None, type=int,
-                    help='seed of the training data order (the shuffle). Default: --seed on a fresh run, and a new random '
-                         'seed on every --load (printed): the data stream always restarts at the top of its permutation, '
-                         'so a resume with the old seed would replay the same documents (and a data-triggered NaN '
-                         'would recur at the same step after every automatic resume)')
+                    help='seed of the training data order (the shuffle; default --seed, or the loaded run\'s). A --load '
+                         'goes on in that order past every document the run has read: the checkpoint\'s examples plus '
+                         '--data_margin, or further if <save>.data (written at every document drawn) says the run read '
+                         'more, as an attempt that ended in a NaN did. So no document is trained on twice and a '
+                         'resume after a NaN sees new documents, not the ones that caused it')
+parser.add_argument('--data_margin', default=1000, type=int, metavar='N',
+                    help='--load: documents skipped beyond the checkpoint\'s examples (those in flight in the batch rows '
+                         'and the prefetch queue when it was saved), when <save>.data does not say how many were read')
 parser.add_argument('--device',     default=None)
 # checkpoint / log
 parser.add_argument('--load',       default=None, help='resume from a checkpoint')
@@ -4488,16 +4492,41 @@ def _load_corpus(name, streaming, shards=None):
             time.sleep(300)
 
 
-# the data order: --data_seed, else --seed on a fresh run and a new random seed on a resume (the stream does not
-# skip to where the loaded run was, so the old seed would replay its documents)
-_DATA_SEED = (args.data_seed if args.data_seed is not None else
-              int.from_bytes(os.urandom(4), 'big') % (1 << 31) if _start_step else args.seed)
-print(f'data seed {_DATA_SEED}' + ('' if args.data_seed is not None or not _start_step else
-                                   f' (random: a resume from step {_start_step}; --data_seed to fix it)'), flush=True)
+# the data order: --data_seed, else the loaded run's, else --seed. A resume goes on in that order past every document
+# the run has read (see --data_seed): _DATA_SKIP[corpus] documents are skipped
+_ckpt_args = _loaded_ckpt['saved_args'] if _start_step else {}
+_DATA_SEED = (args.data_seed if args.data_seed is not None else _ckpt_args.get('data_seed')
+              if _ckpt_args.get('data_seed') is not None else _ckpt_args.get('seed', args.seed) if _start_step
+              else args.seed)
+args.data_seed = _DATA_SEED
+_DATA_FILE = args.save + '.data'
+_DATA_SKIP = {}
+if _start_step:
+    _DATA_SKIP = {n: int(k) + args.data_margin for n, k in _start_exs_by.items()}
+    try:
+        _dr = json.load(open(_DATA_FILE))
+        if _dr.get('seed') == _DATA_SEED:
+            for n, k in _dr.get('drawn', {}).items():
+                _DATA_SKIP[n] = max(_DATA_SKIP.get(n, 0), int(k))
+    except (OSError, ValueError):
+        pass
+_DATA_DRAWN = dict(_DATA_SKIP)          # documents read so far in the order, per corpus (written to _DATA_FILE)
+print(f'data seed {_DATA_SEED}' + (f', skipping the documents already read: {_DATA_SKIP}' if _DATA_SKIP else ''),
+      flush=True)
 
 
-def _make_iter(ds, streaming, seed, shuffle=True):
+def _make_iter(ds, streaming, seed, shuffle=True, skip=0):
+    """The corpus in its order for seed, the first skip documents left out."""
     split = ds['train']
+    n = getattr(split, 'num_rows', None)
+    if skip and n:                     # a skip past the end: the later passes (seed + pass) of a resumed run
+        seed, skip = seed + skip // n, skip % n
+    if (skip and n and not streaming and
+            (not shuffle or args.full_shuffle or (getattr(split, 'dataset_size', None) or 1 << 31) <= 1 << 30)):
+        perm = split.shuffle(seed=seed, keep_in_memory=True) if shuffle else split
+        return iter(perm.select(range(skip, n)))
+    if skip:
+        return itertools.islice(_make_iter(ds, streaming, seed, shuffle), skip, None)
     if not shuffle:
         return iter(split)
     if streaming:
@@ -5079,10 +5108,17 @@ def worker(stop, q, datasets):
     clip_qs = {}
 
     def text_builder(name, ds, cq):
-        it, lock = [_make_iter(ds, args.streaming, _DATA_SEED, args.shuffle)], threading.Lock()
+        it, lock = [_make_iter(ds, args.streaming, _DATA_SEED, args.shuffle, _DATA_SKIP.get(name, 0))], threading.Lock()
 
         def next_example():
             with lock:
+                _DATA_DRAWN[name] = _DATA_DRAWN.get(name, 0) + 1   # how far the run has read (survives a NaN)
+                try:
+                    with open(_DATA_FILE + '.tmp', 'w') as f:
+                        json.dump(dict(seed=_DATA_SEED, drawn=_DATA_DRAWN), f)
+                    os.replace(_DATA_FILE + '.tmp', _DATA_FILE)
+                except OSError:
+                    pass
                 try:
                     return next(it[0])
                 except StopIteration:
