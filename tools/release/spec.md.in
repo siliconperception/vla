@@ -234,10 +234,10 @@ add, and the note that S and the FIFO are reset at each document start.
   sharpness λ, the top eigenvalue of the training-loss Hessian on one 256-tick window, is measured every 50,000
   steps by 8 Lanczos iterations on central finite-difference Hessian-vector products (warm-started from the
   last top eigenvector) and only logged: after the ramp it sits at about 2/η, the edge of stability (Cohen et
-  al. 2021), where gradient descent on a quadratic of curvature λ stops being stable. Twice after the ramp the
-  loss became non-finite; the run then resumed from its last checkpoint (at most 50,000 steps back) and went on
-  with documents it had not read. The learning rate at the published step is on the
-  [model card](https://huggingface.co/{{HF_REPO}}).
+  al. 2021), where gradient descent on a quadratic of curvature λ stops being stable. Whenever the loss
+  became non-finite, the run resumed from its last checkpoint (at most 50,000 steps back) and went on with
+  documents it had not read. The learning rate and the number of these restarts at the published step are on
+  the [model card](https://huggingface.co/{{HF_REPO}}).
 - No penalty or prior on the memory windows; cross-entropy is the mean over the bytes predicted.
 - **Published weights:** an exponential moving average of the trained weights, θ̄ ← θ̄ + (θ − θ̄)/300 after every
   update, kept through the whole run. It removes most of the update-to-update noise; the

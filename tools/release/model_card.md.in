@@ -92,9 +92,7 @@ code of this release, and later `main` keeps loading these weights.
   from 0 to 1.0 over the first 1,000,000 steps and is then held at 1.0 (at the published step η is {{LR_END}}).
   The sharpness λ, the top eigenvalue of the training-loss Hessian on one 256-tick window, is measured every
   50,000 steps and only logged (the bottom panel of the chart): after the ramp it sits at about 2/η, the edge of
-  stability. Twice after the ramp (near steps 1.01 M and 1.27 M) the loss became non-finite; each time the run resumed from its last
-  checkpoint (at most 50,000 steps back) and went on with documents it had not read before, past the bad
-  stretch.
+  stability. {{NAN_RESTARTS}}
 - The convs are initialized for ReLU (He: normal, std √(2/fan-in), bias 0), so the signal keeps its size through
   the nine layers; each block's 1 × 1 after them starts as the identity. No penalty or prior on the windows.
 - The published weights are a running average of the trained weights (an exponential moving average with a

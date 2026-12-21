@@ -78,6 +78,9 @@ parser.add_argument('--smooth', default=20, type=int,
                     help='rolling-mean window over STEP samples (sets the loss panel range; smooths the grad and other STEP lines)')
 parser.add_argument('--no-restarts', dest='restarts', default=True, action='store_false',
                     help='do not mark the restarts')
+parser.add_argument('--out_logs', default='',
+                    help="comma-separated .out files to search for NaN halts, besides <log>.out (a copied log, such "
+                         "as a release's train.log, has none next to it)")
 parser.add_argument('--all_restarts', default=False, action='store_true',
                     help='mark every restart; by default only the resumes after a NaN (HALT in the .out)')
 parser.add_argument('--arg_restarts', default=False, action='store_true',
@@ -133,15 +136,16 @@ st_pat = re.compile(r'^STARTUP\s+step\s+(\d+)')
 halt_pat = re.compile(r'^\*\*\* HALT: non-finite \w+ at step (\d+)')
 
 
-def _nan_resumes(fn, argsets):
-    """{resume step: halted step}: a STARTUP that follows a '*** HALT: non-finite' in the .out of this log and of
-    every run a --load came from (log/exp.<name>.out next to this log)."""
+def _nan_resumes(fn, argsets, extra=()):
+    """{resume step: [halted steps]}: a STARTUP that follows a '*** HALT: non-finite' in the .out of this log, of
+    every run a --load came from (log/exp.<name>.out next to this log) and in extra (--out_logs). Two NaNs can
+    resume from the same checkpoint: the list holds both."""
     d = os.path.dirname(fn) or '.'
-    outs = [fn + '.out']
+    outs = list(dict.fromkeys(os.path.abspath(o) for o in [fn + '.out', *extra] if o))
     for a in argsets:
         ld = (a or {}).get('load', '').strip(chr(39) + '"')
         if ld.endswith('.pt'):
-            o = os.path.join(d, 'exp.' + os.path.basename(ld)[:-3] + '.out')
+            o = os.path.abspath(os.path.join(d, 'exp.' + os.path.basename(ld)[:-3] + '.out'))
             if o not in outs:
                 outs.append(o)
     res = {}
@@ -159,7 +163,7 @@ def _nan_resumes(fn, argsets):
                     continue
                 m = st_pat.match(l)
                 if m and halt is not None:
-                    res[int(m.group(1))] = halt
+                    res.setdefault(int(m.group(1)), []).append(halt)
                     halt = None
     return res
 dw_pat = re.compile(r'^DW\s+step\s+(\d+)\s+K\s+(\d+)\s+(.*)')
@@ -345,16 +349,16 @@ def parselog(fn):
     cols = {k: np.array([r.get(k, np.nan) for r in rows], dtype=float)[args.head:] for k in keys}
     restarts = []                               # (step, ['arg old→new', ...])
     defaults = _vla_defaults()                  # a flag new since the earlier launch, at its default: no change
-    nan = _nan_resumes(fn, argsets)             # resume step -> the step that went non-finite
+    nan = _nan_resumes(fn, argsets, args.out_logs.split(','))  # resume step -> the steps that went non-finite
     for j, (s, b) in enumerate(starts):
         changed = []
         a = starts[j - 1][1] if j else None
         if a is not None and b is not None:
             changed = [f'{k} {b[k].strip(chr(39))}' for k in b
                        if not _noise(k) and a.get(k, defaults.get(k)) != b[k]]
-        h = nan.get(int(s))
+        h = nan.pop(int(s), None)               # pop: a step resumed twice is labelled once, with both NaNs
         if h is not None:
-            changed = [f'NaN at {h:,}'] + changed
+            changed = [f'NaN at {", ".join(f"{x:,}" for x in h)}'] + changed
         # default: only the resumes after a NaN (data dependent: the run recovers); a plain resume, or one that
         # changed only evals or logging, does not change the training: drawn only with --all_restarts
         if h is not None or args.all_restarts or (args.arg_restarts and changed):

@@ -36,6 +36,28 @@ def g2(x):
     return f'{x:,.0f}' if x >= 100 else f'{x:g}'
 
 
+def nan_restarts(h):
+    """The card's sentence on the NaN restarts: h = the steps that went non-finite (metrics.json training.nan_restarts,
+    up to the published step); None in a metrics.json written before it was counted."""
+    tail = ('the run resumed from its last checkpoint (at most 50,000 steps back) and went on with documents it had '
+            'not read before, past the bad stretch.')
+    if h is None:
+        return 'Whenever the loss became non-finite, ' + tail
+    if not h:
+        return 'The loss never became non-finite.'
+    at = {}                                      # 1.01 M twice: one entry, counted
+    for x in sorted(h):
+        k = f'{x / 1e6:.2f} M'
+        at[k] = at.get(k, 0) + 1
+    at = [k + ('' if c == 1 else ' (twice)' if c == 2 else f' ({c} times)') for k, c in at.items()]
+    where = at[0] if len(at) == 1 else ', '.join(at[:-1]) + ' and ' + at[-1]
+    n = len(h)
+    times = {1: 'once', 2: 'twice', 3: 'three times', 4: 'four times', 5: 'five times', 6: 'six times',
+             7: 'seven times', 8: 'eight times', 9: 'nine times', 10: 'ten times'}.get(n, f'{n:,} times')
+    return (f'The loss became non-finite {times} (near step{"s" if len(at) > 1 else ""} {where}); '
+            + ('each time ' if n > 1 else '') + tail)
+
+
 def card_fields(m):
     """Card placeholders from metrics.json (all weight-dependent fields)."""
     s = m['scores']
@@ -48,6 +70,7 @@ def card_fields(m):
          'FW_BPB': f'{s["fineweb"]["nats"] / 0.6931471805599453:.3f}', 'FWEDU_BPB': f'{s["fwedu"]["nats"] / 0.6931471805599453:.3f}',
          'BABY_BPB': f'{s["babylmdev"]["nats"] / 0.6931471805599453:.3f}',
          'WINDOWS_RANGE': f'{g2(m["windows_range"][0])} … {g2(m["windows_range"][1])}'}
+    v['NAN_RESTARTS'] = nan_restarts(m['training'].get('nan_restarts'))
     W = m['windows']
     tab = ['| block | ' + ' | '.join(f'h {h + 1}' for h in range(len(W[0]))) + ' |', '|---|' + '---|' * len(W[0])]
     tab += [f'| {b + 1} | ' + ' | '.join(g2(x) for x in w) + ' |' for b, w in enumerate(W)]

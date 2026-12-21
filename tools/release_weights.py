@@ -377,6 +377,20 @@ for line in open(a.log):
         if mm and step - 250000 < int(mm.group(1)) <= step:
             minp.append(float(mm.group(2)))
 gain = sorted(raw[s] - ema[s] for s in raw if s in ema)
+# the NaN restarts up to the published step, as tools/chart.py marks them: a '*** HALT: non-finite' in the run's .out
+# (vla.py writes it there, not to the log) followed by the STARTUP of the resume from the last checkpoint
+nan_halts, halt = [], None
+if os.path.exists(a.log + '.out'):
+    for line in open(a.log + '.out', errors='replace'):
+        mm = re.match(r'\*\*\* HALT: non-finite \w+ at step (\d+)', line)
+        if mm:
+            halt = int(mm.group(1))
+        elif line.startswith('STARTUP') and halt is not None:
+            if halt <= step:
+                nan_halts.append(halt)
+            halt = None
+else:
+    log(f'no {a.log}.out: the card counts no NaN restarts')
 W = [[round(x, 4) for x in (-sd[f'cd.{b}.lam']).exp().tolist()] for b in range(len([k for k in sd if k.endswith('.lam')]))]
 tokens = step * rel['rows']
 git = subprocess.run(['git', '-C', ROOT, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
@@ -392,7 +406,8 @@ m = {'schema': 2, 'version': rel['version'], 'tag': rel['tag'], 'run': rel['run'
                           for k, v in sorted(bench.items(), key=lambda kv: list(BENCH).index(kv[0]) if kv[0] in BENCH else 99)}},
      'min_p': round(statistics.mean(minp), 4) if minp else None,
      'training': {'lr': lr, 'ema_gain': [round(gain[0], 3), round(gain[-1], 3)] if gain else None,
-                  'tau_mean': round(statistics.mean(taus), 1) if taus else None},
+                  'tau_mean': round(statistics.mean(taus), 1) if taus else None,
+                  'nan_restarts': nan_halts},
      'windows': W, 'windows_range': [min(map(min, W)), max(map(max, W))],
      'samples': pick, 'samples_null': nulls}
 json.dump(m, open(os.path.join(a.out, 'metrics.json'), 'w'), indent=1, ensure_ascii=False)
@@ -410,7 +425,7 @@ with open(a.log) as f, open(os.path.join(a.out, 'train.log'), 'w') as o:
 log(f'train.log: {n} lines through step {step}')
 for ext in ('png', 'svg'):                                  # chart.py's default view, every step from 0
     subprocess.run([a.python, os.path.join(ROOT, 'tools', 'chart.py'), '--log', os.path.join(a.out, 'train.log'),
-                    '--since', '0', '--save', os.path.join(a.out, f'train.{ext}')],
+                    '--since', '0', '--save', os.path.join(a.out, f'train.{ext}'), '--out_logs', a.log + '.out'],
                    env=dict(CPU, MPLBACKEND='Agg'), cwd=ROOT, check=True, capture_output=True)
 card = os.path.join(a.out, 'README.md')
 subprocess.run([a.python, os.path.join(HERE, 'release_docs.py'), 'card', '--src', a.src, '--metrics',
