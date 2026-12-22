@@ -45,7 +45,8 @@
 # in log/exp.<run>.out (and the .out of each run a --load came from), then longrun.sh's resume from the last
 # checkpoint; data dependent, so the run recovers. --arg_restarts: also the restarts that changed a training
 # argument; --all_restarts: every restart.
-# Under the step axis: the training time (wall clock between STEP lines, stops and restarts left out).
+# Under the step axis: the training time (wall clock between STEP lines, stops and restarts left out), and under
+# that the training tokens (bytes with --tokenizer byte), from the STEP lines' tok_t.
 
 import argparse
 import datetime
@@ -368,7 +369,8 @@ def parselog(fn):
                 eg=eg, restarts=restarts, dw=dict(sorted(dw.items())),
                 sh=np.array([(k,) + v for k, v in sorted(sh.items())], dtype=float).reshape(-1, 8),
                 bl={k: np.array(sorted(v.items()), dtype=float).reshape(-1, 2) for k, v in bl.items()},
-                chance=chance, bench=bench, tv=tv, tmode=_tmode(argsets[-1] if argsets else {}), mix=(argsets[-1].get('mix', '') if argsets else '').strip("'"))
+                chance=chance, bench=bench, tv=tv, tmode=_tmode(argsets[-1] if argsets else {}),
+                tokenizer=(argsets[-1].get('tokenizer', '') if argsets else '').strip("'"), mix=(argsets[-1].get('mix', '') if argsets else '').strip("'"))
 
 
 print('loading', args.log)
@@ -981,6 +983,49 @@ if _th is not None and _th[1][-1] > 0:
     top.tick_params(axis='x', labelsize=8, colors='#bdbdbd')
     top.set_xlabel('training time (wall clock, stops left out)', fontsize=9, color='#bdbdbd', labelpad=2)
     _extra_bottom = 0.6
+
+
+def _training_tokens():
+    """Training tokens by step, from the STEP lines' tok_t (cumulative over the run, resumes included).
+    (steps, tokens), both increasing, or None."""
+    t = cols.get('tok_t')
+    if t is None:
+        return None
+    s_, ok = step, np.isfinite(t)
+    s_, t = s_[ok], t[ok]
+    if s_.size < 2 or t[-1] <= 0:
+        return None
+    keep_ = np.concatenate([[True], np.diff(s_) > 0])
+    return np.maximum.accumulate(s_[keep_]), np.maximum.accumulate(t[keep_])
+
+
+def _fmt_count(v):
+    v = abs(v)
+    for u, k in ((1e12, 'T'), (1e9, 'G'), (1e6, 'M'), (1e3, 'K')):
+        if v >= u:
+            return f'{v / u:g}{k}'
+    return f'{v:g}'
+
+
+_tt = _training_tokens()
+if _tt is not None:
+    _ts, _t = _tt
+    # extended linearly at the run's mean rate past both ends (a far-away flat pad breaks the tick placement)
+    _r = (_t[-1] - _t[0]) / max(_ts[-1] - _ts[0], 1)
+    _span = 10 * max(_ts[-1] - _ts[0], 1)
+    _ksx = np.concatenate([[_ts[0] - _span], _ts, [_ts[-1] + _span]])
+    _ktx = np.concatenate([[_t[0] - _r * _span], _t, [_t[-1] + _r * _span]])
+    # below the training-time axis (or in its place when the log has no wall clock)
+    tk = axes[last].secondary_xaxis(-(0.55 + _extra_bottom) / HEIGHT[last],
+                                    functions=(lambda x, sx=_ksx, tx=_ktx: np.interp(x, sx, tx),
+                                               lambda y, sx=_ksx, tx=_ktx: np.interp(y, tx, sx)))
+    tk.xaxis.set_major_locator(ticker.MaxNLocator(nbins=10, steps=[1, 2, 2.5, 5, 10]))
+    tk.xaxis.set_major_formatter(ticker.FuncFormatter(lambda y, _: _fmt_count(y)))
+    tk.tick_params(axis='x', labelsize=8, colors='#bdbdbd')
+    _what = 'bytes' if d.get('tokenizer') == 'byte' else 'tokens'
+    tk.set_xlabel(f'training {_what} (all rows)', fontsize=9, color='#bdbdbd', labelpad=2)
+    _extra_bottom += 0.6
+    fig.set_figheight(fig.get_figheight() + 0.6)
 axes[last].xaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: _fmt_step(v)))
 axes[panels[0]].set_xlim(x0, x1 + 0.01 * (x1 - x0))
 
