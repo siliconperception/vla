@@ -21,8 +21,9 @@
 # Chart a vla.py log: every STEP column, the eval lines, and the restarts.
 #
 # Panels (each drawn only when the log has its data):
-#   restarts   a lane of labels: the step each NaN restart halted at (--arg_restarts: also the arguments each
-#              restart changed, ARGS lines)
+#   restarts   only with --arg_restarts / --all_restarts: a lane of labels, the step each NaN restart halted at
+#              and the arguments each restart changed (ARGS lines). By default the restarts are only the dotted
+#              lines and their count in the title.
 #   loss       training loss (dots), EVAL clean / median, EVALW cold / warm, only for the corpora the run
 #              trains on (--mix of the latest ARGS); best EVAL starred and listed below the legend, last EVAL annotated.
 #              A run that trains on a limited vocabulary (--target_softmax / --target_loss, vla.py) draws the
@@ -517,7 +518,7 @@ _trained = lambda k: not _train or k.split('~', 1)[0] in _train   # an EVAL key 
 _ev_main = (sorted((not _trained(k), k) for k, a in ev.items() if a.size)[0][1]   # a trained corpus first
             if any(a.size for a in ev.values()) else None)
 _have = dict(
-    restarts=bool(restarts),
+    restarts=bool(restarts) and (args.arg_restarts or args.all_restarts),   # labels only when they name arguments
     loss='loss' in cols or _ev_main is not None,
     distance=any(evb.values()),
     optimizer=any(k in cols for k in ('grad', 'lr', 'mom')),
@@ -925,7 +926,7 @@ for s, _ in restarts:
     for p, ax in axes.items():
         if p != 'restarts':
             ax.axvline(s, color='#bdbdbd', linestyle=':', linewidth=0.8, alpha=0.6)
-if restarts:
+if restarts and 'restarts' in axes:
     ax = axes['restarts']
     ax.set_yticks([])
     for sp in ax.spines.values():
@@ -1060,6 +1061,9 @@ for k in ('lr', 'mom'):
         facts.append(f'{k} {cols[k][np.isfinite(cols[k])][-1]:g}')
     elif k in const:
         facts.append(f'{k} {const[k]:g} (constant)')
+_nans = sum(len(c[0][len('NaN at '):].split(', ')) for _, c in restarts if c and c[0].startswith('NaN at '))
+if _nans:
+    head += f'   ·   NaN restarts {_nans} (dotted lines)'
 fig.suptitle(head + '\n' + '   ·   '.join(facts), fontsize=10, x=0.01, ha='left', y=0.995)
 fig.subplots_adjust(left=0.055, right=0.88, top=1 - 0.75 / fig.get_figheight(),
                     bottom=(0.45 + _extra_bottom) / fig.get_figheight())
