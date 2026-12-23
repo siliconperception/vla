@@ -41,7 +41,10 @@
 #              live dashed) and EVALSB acc per standard benchmark (hellaswag, arc, piqa, winogrande, mmlu; squares),
 #              with a dotted line at each task's chance (20, 25, 50); GENSCORE fluency % (rolling 15) on the right axis
 #   sharp      SHARP lam: the raw top Hessian eigenvalue of one training window's loss (the sharpness), and 2/lr
-# --view default draws restarts, loss, optimizer, other, babylm and sharp; --view all draws every panel.
+#   reach      EVALX: the excess loss (nats, log axis) on spliced rows when the history older than c tokens is lost,
+#              one line per c range (c0 .. c256-511, short = warm, long = cool), tail64 dashed: how far back the
+#              model's memory reaches, and whether that reach grows with training
+# --view default draws restarts, loss, optimizer, other, babylm, sharp and reach; --view all draws every panel.
 # A dotted vertical line on every panel marks each restart (STARTUP) after a NaN: vla.py's '*** HALT: non-finite'
 # in log/exp.<run>.out (and the .out of each run a --load came from), then longrun.sh's resume from the last
 # checkpoint; data dependent, so the run recovers. --arg_restarts: also the restarts that changed a training
@@ -135,6 +138,8 @@ gs_pat = re.compile(r'^GENSCORE\s+step\s+(\d+).*?nats\s+' + _NUM + r'\s+fluency\
 eg_pat = re.compile(r'^EVALG\s+step\s+(\d+)\s+corpus\s+(\S+).*?\snats\s+' + _NUM + r'.*?fluency\s+'
                     + _NUM + '%')
 st_pat = re.compile(r'^STARTUP\s+step\s+(\d+)')
+rx_pat = re.compile(r'^EVALX\s+step\s+(\d+)\s+corpus\s+(\S+).*?\|\s*mean\s+([-+]?[\d.]+)\s+tail64\s+([-+]?[\d.]+)\s*\|(.*?)(?:\||$)')
+rxc_pat = re.compile(r'\bc(\d+)(?:-(\d+))?\s+([-+]?[\d.]+)')
 halt_pat = re.compile(r'^\*\*\* HALT: non-finite \w+ at step (\d+)')
 
 
@@ -241,6 +246,7 @@ def parselog(fn):
     dw = {}                                     # step -> (K, {group: (u, r, e)}); a resume repeats lines
     sh = {}                                     # step -> (lam, 2/lr, eta*lam, limit, lr from, lr to, target)
     bl = {}                                     # (weights, suite) -> {step: macro %}; a resume repeats lines
+    rx = {}                                     # corpus -> {step: (mean, tail64, [(c range, excess)])} (EVALX)
     chance, bench = {}, set()                   # suite -> chance %; the EVALSB benchmarks among the suites
     starts, argsets = [], []
     with open(fn, errors='replace') as f:
@@ -308,6 +314,12 @@ def parselog(fn):
                 if g:
                     dw[float(m.group(1))] = (int(m.group(2)), g)
                 continue
+            m = rx_pat.match(l)
+            if m:
+                cs = [(f'c{a}-{b}' if b else f'c{a}', float(v)) for a, b, v in rxc_pat.findall(m.group(5))]
+                if cs:
+                    rx.setdefault(m.group(2), {})[float(m.group(1))] = (float(m.group(3)), float(m.group(4)), cs)
+                continue
             m = bl_pat.match(l)
             if m:
                 bl.setdefault((m.group(2), m.group(3)), {})[float(m.group(1))] = float(m.group(4))
@@ -370,7 +382,7 @@ def parselog(fn):
                 eg=eg, restarts=restarts, dw=dict(sorted(dw.items())),
                 sh=np.array([(k,) + v for k, v in sorted(sh.items())], dtype=float).reshape(-1, 8),
                 bl={k: np.array(sorted(v.items()), dtype=float).reshape(-1, 2) for k, v in bl.items()},
-                chance=chance, bench=bench, tv=tv, tmode=_tmode(argsets[-1] if argsets else {}),
+                chance=chance, bench=bench, tv=tv, rx={k: dict(sorted(v.items())) for k, v in rx.items()}, tmode=_tmode(argsets[-1] if argsets else {}),
                 tokenizer=(argsets[-1].get('tokenizer', '') if argsets else '').strip("'"), mix=(argsets[-1].get('mix', '') if argsets else '').strip("'"))
 
 
@@ -448,6 +460,7 @@ else:
 # default end: the last step any series reaches (a log cut at an eval ends with EVAL lines past the last STEP line)
 _last = [step[-1]] + [float(np.max(np.array(v, dtype=float).reshape(len(v), -1)[:, 0]))
                       for v in list(d['ev'].values()) + list(d['bl'].values()) + [d['gs'], d['sh']] if len(v)]
+_last += [max(v) for v in d['rx'].values() if v]
 x1 = args.until if args.until is not None else max(_last)
 keep = (step >= x0) & (step <= x1)
 step = step[keep]
@@ -490,6 +503,8 @@ dw = {s: v for s, v in d['dw'].items() if x0 <= s <= x1}
 sh = d['sh'][_in(d['sh'][:, 0])] if d['sh'].size else d['sh']
 bl = {k: v[_in(v[:, 0])] for k, v in d['bl'].items()}
 bl = {k: v for k, v in bl.items() if v.size}
+xr = {k: {s: r for s, r in v.items() if x0 <= s <= x1} for k, v in d['rx'].items()}   # EVALX (rx is roll's)
+xr = {k: v for k, v in xr.items() if v}
 
 
 def roll(x, y, w):
@@ -530,13 +545,14 @@ _have = dict(
     dw=bool(dw),
     babylm=bool(bl),
     sharp=bool(sh.size),
+    reach=bool(xr),
 )
-_VIEW = dict(default=('restarts', 'loss', 'optimizer', 'other', 'babylm', 'sharp'))
+_VIEW = dict(default=('restarts', 'loss', 'optimizer', 'other', 'babylm', 'sharp', 'reach'))
 panels = [p for p, h in _have.items() if h and (args.view == 'all' or p in _VIEW[args.view])]
 if not panels:
     raise SystemExit('nothing to draw')
 HEIGHT = dict(restarts=2.1, loss=3.6, distance=2.2, optimizer=2.2, state=2.0, generation=2.2, diag=2.0, data=1.8,
-              other=2.0, dw=2.6, babylm=3.0, sharp=2.4)
+              other=2.0, dw=2.6, babylm=3.0, sharp=2.4, reach=2.8)
 
 plt.style.use('dark_background')
 fig = plt.figure(figsize=(15, 1.8 + sum(HEIGHT[p] for p in panels)))     # (0.6 in of it: the training-time axis)
@@ -920,6 +936,52 @@ if 'sharp' in axes:                             # the raw probe: the sharpness l
     ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=len(hs))
     ax.set_title('SHARP: lam, the top Hessian eigenvalue of one training window\'s loss (the sharpness; '
                  'in units of the base lr), and 2/lr, the momentum-0 SGD stability edge', fontsize=8, loc='left', pad=2)
+
+if 'reach' in axes:                             # EVALX: excess loss by the age of the history cut off
+    ax = axes['reach']
+    k = _ev_main if _ev_main in xr else sorted(xr)[0]     # the main eval corpus (EVALX runs on one)
+    pts = xr[k]
+    S = np.array(list(pts), dtype=float)
+    names = []
+    for _, _, cs in pts.values():                   # every c range any line has, short to long
+        names += [n for n, _ in cs if n not in names]
+    names.sort(key=lambda n: int(n[1:].split('-')[0]))
+    cmap = plt.get_cmap('plasma')
+    FLOOR = 1e-3                                    # nats: below it (and <= 0) a range is noise, not drawn
+    hs, ends, v = [], [], []
+    for i, n in enumerate(names):
+        y = np.array([dict(cs).get(n, np.nan) for _, _, cs in pts.values()], dtype=float)
+        y[~(y > FLOOR)] = np.nan
+        c = cmap(0.92 - 0.82 * i / max(1, len(names) - 1))     # short range warm (yellow), long range cool (purple)
+        hs += ax.plot(S, y, 'o-', color=c, markersize=2.5, linewidth=1.0, alpha=0.95, label=n)
+        ok = np.isfinite(y)
+        if ok.any():
+            v += list(y[ok])
+            j = np.flatnonzero(ok)[-1]
+            ends.append([S[j], y[j], f'{y[j]:.3f} {n}', c])
+    tail = np.array([r[1] for r in pts.values()], dtype=float)
+    tail[~(tail > FLOOR)] = np.nan
+    hs += ax.plot(S, tail, '--', color='w', linewidth=1.0, alpha=0.7, label='tail64')
+    v += list(tail[np.isfinite(tail)])
+    ax.set_yscale('log')
+    _logticks(ax)
+    if v:
+        ax.set_ylim(max(FLOOR, min(v) / 1.5), max(v) * 2.5)    # headroom for the legend
+    style(ax, 'excess loss (nats)', '#ce93d8')
+    ax.yaxis.set_minor_locator(ticker.LogLocator(base=10, subs=(3.0, 4.0, 6.0, 7.0, 8.0, 9.0)))
+    ax.yaxis.set_minor_formatter(ticker.NullFormatter())
+    tr = mtransforms.offset_copy(ax.transData, fig=fig, x=4, units='points')
+    lo, hi = np.log10(ax.get_ylim())
+    gap = (hi - lo) * 7.5 / (ax.get_window_extent().height * 72 / fig.dpi)   # one 7 pt line, in log10 units
+    ly = -np.inf
+    for x, y, t, c in sorted(ends, key=lambda e: e[1]):     # end labels, bottom up, one line apart
+        ly = max(np.log10(y), ly + gap)
+        ax.text(x, 10 ** ly, t, transform=tr, fontsize=7, color=c, va='center', clip_on=False)
+    last = list(pts.values())[-1]
+    ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=min(11, len(hs)))
+    ax.set_title(f'EVALX reach ({k}): excess loss when the history older than c tokens is cut off, by c range '
+                 f'(log; <= {FLOOR:g} not drawn); last mean {last[0]:+.4f}, tail64 {last[1]:+.4f}',
+                 fontsize=8, loc='left', pad=2)
 
 # restarts -----------------------------------------------------------------------------------
 for s, _ in restarts:
