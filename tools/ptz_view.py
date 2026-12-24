@@ -2,7 +2,7 @@
 """Active-vision PTZ viewer: a random but legal pan/tilt/zoom walk over TextCaps images.
 
 Shows the raw image with the current region of interest, the discrete PTZ action values (one-hot
-strips, illegal bins hatched) and the aperture the model would see (default 128x128 RGB). Each image
+strips, illegal bins hatched) and the aperture the model would see (default 224x224 RGB). Each image
 runs --seconds of walk at --fps ticks per second, then a new random image; every image starts
 zoomed out and centred.
 
@@ -34,7 +34,7 @@ from PIL import Image
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument('--data', default=os.path.join(os.environ.get('VLA_DATA', '/data'), 'textcaps/data/train-*.parquet'))
-ap.add_argument('--aperture', type=int, default=128, help='aperture side in pixels (128: a 4x4 stride-2 conv to 63x63, then 31 valid 3x3 convs to 1x1)')
+ap.add_argument('--aperture', type=int, default=224, help='aperture side in pixels (224: 4x4 stride 2 at layer 1, 3x3 stride 2 at layer 8, the other 30 valid 3x3: 224 111 109 .. 99 49 47 .. 3 1)')
 ap.add_argument('--zoom', type=int, default=10, help='zoom levels (10: x1.31 per step on a 768 px short side)')
 ap.add_argument('--pan', type=int, default=17, help='pan bins (odd: a centre bin)')
 ap.add_argument('--tilt', type=int, default=17, help='tilt bins (odd)')
