@@ -1171,6 +1171,18 @@ parser.add_argument('--sharp_hold', default=False, action=argparse.BooleanOption
                          'from 0 (probes still report without steering)')
 parser.add_argument('--sharp_eps', default=1e-3, type=float,
                     help='--sharp: the finite-difference step, relative to the norm of the weights')
+parser.add_argument('--actstat', default=0, type=int, metavar='N',
+                    help='ACTSTAT line every N steps (--convdelta; at the first --bptt window, then the first after '
+                         'each multiple of N; with --sharp N the same windows): cheap proxies for the SHARP sharpness '
+                         'from one extra forward+backward of the window. ent / gini: the mean output entropy (nats) '
+                         'and 1 - sum p^2 (the trace of the softmax curvature diag p - p p\'). kfac: per Linear/Conv '
+                         'layer the K-FAC estimate of its Hessian block\'s top eigenvalue, (M / N) lmax(E[a a\']) '
+                         'lmax(E[g g\']) (a: the layer input per channel, every row x position x tick a sample; g: the '
+                         'output gradient of a cross-entropy against targets sampled from the model, so the Fisher = '
+                         'the Gauss-Newton; M samples, N tokens), in SGD coordinates and base-lr units like lam; max '
+                         'and sum over layers (for a PSD Hessian lam >= max). Per top layer: lamA, erank = exp(the '
+                         'entropy of E[a a\'] eigenvalues) / channels, mu = |E a|^2 / tr E[a a\'] (the mean '
+                         'direction\'s share). Weights, buffers and RNG are restored after')
 parser.add_argument('--dead', default=0, type=int, metavar='N',
                     help='DEAD line every N steps: per ConvDelta block, for each activation of its convs, how many '
                          'channels never fired (output > 0 anywhere in the batch and grid) in the training forwards '
@@ -9728,6 +9740,125 @@ def _sharp_probe(step, Xb, Yb, Rb, start):
           + top + _sharp_steer(step, lr0, lam))
 
 
+_act_last = None
+_act_phase = None                       # --actstat: 'fwd' while the probe's own forward runs (hooks record)
+
+
+def _actstat_probe(step, Xb, Yb, Rb, start):
+    """--actstat: an ACTSTAT line, activation-entropy proxies for the SHARP sharpness (see --actstat)."""
+    global _act_last, _act_phase, _dead_mute
+    if not args.actstat or (_act_last is not None and step // args.actstat == _act_last // args.actstat):
+        return                          # the first window, then the first after each multiple of N
+    _act_last = step
+    t0 = time.time()
+    grp = {id(p): g for g in optimizer.param_groups for p in g['params']}
+    b0 = optimizer.param_groups[0].get('initial_lr', optimizer.param_groups[0]['lr'])
+    ps = [p for p in _trainable if p.is_floating_point()]
+    live = {id(p) for p in ps}
+    kinds = (nn.Linear, nn.Conv1d, nn.Conv2d, nn.Conv3d)
+    mods = [(n, m) for n, m in model.named_modules() if isinstance(m, kinds) and id(m.weight) in live and
+            (m.in_features if isinstance(m, nn.Linear) else m.in_channels) <= 4096 and
+            (m.out_features if isinstance(m, nn.Linear) else m.out_channels) <= 4096]
+    st = {n: dict(A=0, a=0, M=0, G=0, MG=0, k=0, kg=0) for n, _ in mods}
+    out_st = dict(H=0.0, gini=0.0, N=0)
+
+    def chan(x, lin):                   # [n, C]: every row x position x tick a sample of the channel vector
+        return x.reshape(-1, x.shape[-1]) if lin else x.movedim(1, -1).reshape(-1, x.shape[1])
+
+    def fwd_hook(name, lin):
+        def hook(mod, inp, out):        # only the probe's forward: a checkpoint's recompute (in the backward) skipped
+            if _act_phase != 'fwd' or not out.requires_grad:
+                return
+            s = st[name]
+            with torch.no_grad():
+                a = chan(inp[0].detach().float(), lin)
+                s['A'] = s['A'] + a.T @ a
+                s['a'] = s['a'] + a.sum(0)
+                s['M'] += a.shape[0]
+                s['k'] += 1
+
+            def ghook(g):
+                with torch.no_grad():
+                    gg = chan(g.detach().float(), lin)
+                    s['G'] = s['G'] + gg.T @ gg
+                    s['MG'] += gg.shape[0]
+                    s['kg'] += 1
+            out.register_hook(ghook)
+        return hook
+
+    def losses(o):                      # sampled-target cross-entropy (the Fisher = the Gauss-Newton of CE)
+        tot = 0.0
+        for j in range(o.shape[1]):
+            lg = model.heads(o[:, j]).float()
+            lg = lg.reshape(-1, lg.shape[-1])
+            with torch.no_grad():
+                p = lg.softmax(-1)
+                if _act_phase == 'fwd':
+                    out_st['H'] += float(-(p * p.clamp_min(1e-30).log()).sum())
+                    out_st['gini'] += float((1 - p.pow(2).sum(-1)).sum())
+                    out_st['N'] += p.shape[0]
+                ys = torch.multinomial(p, 1)[:, 0]
+            tot = tot + F.cross_entropy(lg, ys, reduction='sum')
+        return tot
+
+    bufs = {n: b.detach().clone() for n, b in model.named_buffers()}
+    keep = [(b, k, getattr(b, k)) for b in model.cd for k in ('stats', 'tau_pl_kl') if hasattr(b, k)]
+    was = model.training
+    hs = [m.register_forward_hook(fwd_hook(n, isinstance(m, nn.Linear))) for n, m in mods]
+    _dead_mute = True
+    try:
+        with torch.random.fork_rng(devices=[Xb.device] if Xb.device.type == 'cuda' else []):
+            torch.manual_seed(step)
+            model.train()
+            if args.bn_frozen:
+                for m in _bn_layers:
+                    m.eval()
+            _act_phase = 'fwd'
+            o = model.seq_forward(Xb, Rb, start)[0]
+            o = o.view(Xb.shape[0], args.bptt, *o.shape[1:])
+            tl = [torch.utils.checkpoint.checkpoint(losses, o[:, a:a + _CD_SLICE], use_reentrant=False)
+                  for a in range(0, args.bptt, _CD_SLICE)]
+            _act_phase = 'bwd'
+            torch.autograd.grad(sum(tl), ps, allow_unused=True)
+            del o, tl
+    finally:
+        _act_phase = None
+        for h in hs:
+            h.remove()
+        with torch.no_grad():
+            for n, b in model.named_buffers():
+                b.copy_(bufs[n])
+        for b, k, x in keep:
+            setattr(b, k, x)
+        model.train(was)
+        _dead_mute = False
+    N = max(out_st['N'], 1)
+    rows = []
+    for name, m in mods:                # K-FAC: the block's Fisher ~ (M / N) E[a a'] (x) E[g g'], top eig = product
+                                        # (M: the output samples, the weight's applications; an unpadded conv's input has more)
+        s = st[name]
+        if not s['M'] or not s['MG']:
+            continue
+        A, G = s['A'].double() / s['M'], s['G'].double() / s['MG']
+        ea = torch.linalg.eigvalsh(A).clamp_min(0)
+        lg_ = float(torch.linalg.eigvalsh(G)[-1])
+        tr = float(ea.sum())
+        q = ea / max(tr, 1e-30)
+        erank = math.exp(float(-(q * q.clamp_min(1e-30).log()).sum()))
+        mu = s['a'].double() / s['M']
+        g_ = grp[id(m.weight)]
+        k2 = g_.get('initial_lr', g_['lr']) / b0
+        wd = g_.get('weight_decay', 0.0) if args.optimizer == 'sgd' else 0.0
+        kf = k2 * (s['MG'] / N) * float(ea[-1]) * lg_ + k2 * wd
+        rows.append((kf, name, float(ea[-1]), erank, A.shape[0], float(mu @ mu) / max(tr, 1e-30)))
+    rows.sort(reverse=True)
+    tot = sum(r[0] for r in rows)
+    bad = sum(st[n]['k'] != st[n]['kg'] for n, _ in mods)   # a gradient hook fired twice or never: the stats are off
+    lay = ' | '.join(f'{n} {kf:.4g} lamA {la:.3g} erank {er:.1f}/{c} mu {mu:.2f}' for kf, n, la, er, c, mu in rows[:4])
+    _emit(f'ACTSTAT step {step:10} | ent {out_st["H"] / N:.4f} gini {out_st["gini"] / N:.4f} | kfac max '
+          f'{rows[0][0] if rows else float("nan"):.4f} sum {tot:.4f} of {len(rows)} | {lay} | wall {time.time() - t0:.0f}s' + (f' | MISMATCH {bad}' if bad else ''))
+
+
 def _wema_step():
     with torch.no_grad():
         for T, (e, live) in _wema_lists.items():
@@ -10891,6 +11022,7 @@ try:
                 _dead_tick(i)
                 _pt('optimizer')
                 _sharp_probe(i, Xb, Yb, Rb, _blk_start)
+                _actstat_probe(i, Xb, Yb, Rb, _blk_start)
                 # the state carried on: the window again with the updated weights, eval-mode BN
                 model.eval()
                 with torch.no_grad():
