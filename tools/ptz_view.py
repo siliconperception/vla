@@ -193,7 +193,11 @@ for ax, n, name in ((ax_z, Z, 'zoom'), (ax_p, P, 'pan'), (ax_t, T, 'tilt')):
     cells = [ax.add_patch(patches.Rectangle((i, 0), 0.92, 1, fc='#ffffff', ec='#606060', lw=0.6, animated=live))
              for i in range(n)]
     ax.set_xlim(-0.1, n), ax.set_ylim(0, 1)
-    ax.set_yticks([]), ax.set_xticks(range(0, n, 2 if n > 9 else 1))
+    if name == 'zoom':        # every level, the ends named: 0 = the whole short side, top = native pixels
+        ax.set_yticks([]), ax.set_xticks([i + 0.46 for i in range(n)])
+        ax.set_xticklabels(['0\nfit'] + [str(i) for i in range(1, n - 1)] + [f'{n - 1}\n1:1'], va='top')
+    else:
+        ax.set_yticks([]), ax.set_xticks(range(0, n, 2 if n > 9 else 1))
     ax.tick_params(labelsize=7, length=0)
     lab = ax.text(0, 1.12, '', transform=ax.transAxes, ha='left', va='bottom', fontsize=8, animated=live)
     strips.append((cells, lab, name, n))
