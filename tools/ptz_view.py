@@ -35,7 +35,7 @@ from PIL import Image
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument('--data', default=os.path.join(os.environ.get('VLA_DATA', '/data'), 'textcaps/data/train-*.parquet'))
 ap.add_argument('--aperture', type=int, default=224, help='aperture side in pixels (224: 4x4 stride 2 at layer 1, 3x3 stride 2 at layer 8, the other 30 valid 3x3: 224 111 109 .. 99 49 47 .. 3 1)')
-ap.add_argument('--zoom', type=int, default=10, help='zoom levels (10: x1.31 per step on a 768 px short side)')
+ap.add_argument('--zoom', type=int, default=6, help='zoom levels (6 with a 224 aperture: x1.28 per step on a 768 px short side)')
 ap.add_argument('--pan', type=int, default=17, help='pan bins (odd: a centre bin)')
 ap.add_argument('--tilt', type=int, default=17, help='tilt bins (odd)')
 ap.add_argument('--slew', type=int, default=0, help='most bins an axis moves per tick (0: no limit, any legal state is one tick away)')
