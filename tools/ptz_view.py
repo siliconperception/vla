@@ -35,7 +35,7 @@ from PIL import Image
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument('--data', default=os.path.join(os.environ.get('VLA_DATA', '/data'), 'textcaps/data/train-*.parquet'))
 ap.add_argument('--aperture', type=int, default=65, help='aperture side in pixels (65: the 32-layer valid-conv CNN ends at 1x1)')
-ap.add_argument('--zoom', type=int, default=8, help='zoom levels')
+ap.add_argument('--zoom', type=int, default=10, help='zoom levels (10: x1.31 per step on a 768 px short side)')
 ap.add_argument('--pan', type=int, default=17, help='pan bins (odd: a centre bin)')
 ap.add_argument('--tilt', type=int, default=17, help='tilt bins (odd)')
 ap.add_argument('--slew', type=int, default=0, help='most bins an axis moves per tick (0: no limit, any legal state is one tick away)')
@@ -44,7 +44,7 @@ ap.add_argument('--seconds', type=float, default=30.0, help='walk length per ima
 ap.add_argument('--images', type=int, default=0, help='images to show (0: forever; with --save default 2)')
 ap.add_argument('--dwell', default='0.2,1.2', help='seconds to rest at each reached target: min,max')
 ap.add_argument('--foveate', type=float, default=0.0, metavar='SIGMA',
-                help='foveated targets: zoom ~ |N(0, SIGMA x 7 levels)| (zoomed-out views common) and pan, tilt ~ '
+                help='foveated targets: zoom ~ |N(0, SIGMA x (zoom levels - 1))| (zoomed-out views common) and pan, tilt ~ '
                      'N(centre, SIGMA x 8 bins) (centred views common); e.g. 0.35. 0: the default (zoom biased in, '
                      'pan and tilt uniform)')
 ap.add_argument('--resample', default='box', choices=['box', 'lanczos', 'bicubic', 'nearest'],
