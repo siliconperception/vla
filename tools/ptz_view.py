@@ -47,6 +47,9 @@ ap.add_argument('--foveate', type=float, default=0.0, metavar='SIGMA',
                 help='foveated targets: zoom ~ |N(0, SIGMA x 7 levels)| (zoomed-out views common) and pan, tilt ~ '
                      'N(centre, SIGMA x 8 bins) (centred views common); e.g. 0.35. 0: the default (zoom biased in, '
                      'pan and tilt uniform)')
+ap.add_argument('--resample', default='box', choices=['box', 'lanczos', 'bicubic', 'nearest'],
+                help='crop -> aperture filter. box (area average) is the faithful downsample; nearest looks crisper '
+                     'but aliases (text breaks up, moire); a 65 px aperture is soft at zoom 0 whatever the filter')
 ap.add_argument('--seed', type=int, default=None)
 ap.add_argument('--scale', type=float, default=1.0, help='window size (dpi 100 x SCALE): smaller is faster over ssh -X')
 ap.add_argument('--save', default=None, help='write an .mp4/.gif instead of opening a window')
@@ -145,7 +148,8 @@ def view(img, z, p, t):
     x0, y0, s = crop_box(z, p, t, W, H)
     assert 0 <= x0 and 0 <= y0 and x0 + s <= W and y0 + s <= H
     c = img.crop((x0, y0, x0 + s, y0 + s))
-    return c.resize((A, A), Image.BOX if s >= A else Image.BICUBIC)
+    m = dict(box=Image.BOX, lanczos=Image.LANCZOS, bicubic=Image.BICUBIC, nearest=Image.NEAREST)[args.resample]
+    return c.resize((A, A), m if s >= A or args.resample == 'nearest' else Image.BICUBIC)
 
 
 files = sorted(glob.glob(args.data))
