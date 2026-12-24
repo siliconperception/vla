@@ -2,7 +2,7 @@
 """Active-vision PTZ viewer: a random but legal pan/tilt/zoom walk over TextCaps images.
 
 Shows the raw image with the current region of interest, the discrete PTZ action values (one-hot
-strips, illegal bins hatched) and the aperture the model would see (default 65x65 RGB). Each image
+strips, illegal bins hatched) and the aperture the model would see (default 128x128 RGB). Each image
 runs --seconds of walk at --fps ticks per second, then a new random image; every image starts
 zoomed out and centred.
 
@@ -34,7 +34,7 @@ from PIL import Image
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument('--data', default=os.path.join(os.environ.get('VLA_DATA', '/data'), 'textcaps/data/train-*.parquet'))
-ap.add_argument('--aperture', type=int, default=65, help='aperture side in pixels (65: the 32-layer valid-conv CNN ends at 1x1)')
+ap.add_argument('--aperture', type=int, default=128, help='aperture side in pixels (128: a 4x4 stride-2 conv to 63x63, then 31 valid 3x3 convs to 1x1)')
 ap.add_argument('--zoom', type=int, default=10, help='zoom levels (10: x1.31 per step on a 768 px short side)')
 ap.add_argument('--pan', type=int, default=17, help='pan bins (odd: a centre bin)')
 ap.add_argument('--tilt', type=int, default=17, help='tilt bins (odd)')
@@ -49,7 +49,7 @@ ap.add_argument('--foveate', type=float, default=0.0, metavar='SIGMA',
                      'pan and tilt uniform)')
 ap.add_argument('--resample', default='box', choices=['box', 'lanczos', 'bicubic', 'nearest'],
                 help='crop -> aperture filter. box (area average) is the faithful downsample; nearest looks crisper '
-                     'but aliases (text breaks up, moire); a 65 px aperture is soft at zoom 0 whatever the filter')
+                     'but aliases (text breaks up, moire); the aperture is soft at zoom 0 whatever the filter')
 ap.add_argument('--seed', type=int, default=None)
 ap.add_argument('--scale', type=float, default=1.0, help='window size (dpi 100 x SCALE): smaller is faster over ssh -X')
 ap.add_argument('--save', default=None, help='write an .mp4/.gif instead of opening a window')
