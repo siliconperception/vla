@@ -20,6 +20,7 @@ PTZ encoding (one tick = one absolute state, emitted by the action head, fed bac
 
   python tools/ptz_view.py                        # interactive window
   python tools/ptz_view.py --save /tmp/ptz.mp4    # file (mp4 needs ffmpeg; .gif works without)
+  python tools/ptz_view.py --foveate 0.35         # zoomed-out and centred views most common
 """
 import argparse
 import glob
@@ -42,6 +43,10 @@ ap.add_argument('--fps', type=float, default=10.0, help='ticks per second (the w
 ap.add_argument('--seconds', type=float, default=30.0, help='walk length per image')
 ap.add_argument('--images', type=int, default=0, help='images to show (0: forever; with --save default 2)')
 ap.add_argument('--dwell', default='0.2,1.2', help='seconds to rest at each reached target: min,max')
+ap.add_argument('--foveate', type=float, default=0.0, metavar='SIGMA',
+                help='foveated targets: zoom ~ |N(0, SIGMA x 7 levels)| (zoomed-out views common) and pan, tilt ~ '
+                     'N(centre, SIGMA x 8 bins) (centred views common); e.g. 0.35. 0: the default (zoom biased in, '
+                     'pan and tilt uniform)')
 ap.add_argument('--seed', type=int, default=None)
 ap.add_argument('--scale', type=float, default=1.0, help='window size (dpi 100 x SCALE): smaller is faster over ssh -X')
 ap.add_argument('--save', default=None, help='write an .mp4/.gif instead of opening a window')
@@ -78,6 +83,26 @@ def legal_move(a, b, W, H):
     return legal(*b, W, H) and (not args.slew or max(abs(i - j) for i, j in zip(a, b)) <= args.slew)
 
 
+def _gauss_bin(centre, sigma, n):
+    """A bin drawn from N(centre, sigma), rounded; redrawn until it lies in 0..n-1 (a truncated Gaussian)."""
+    while True:
+        b = int(round(rng.gauss(centre, sigma)))
+        if 0 <= b < n:
+            return b
+
+
+def target():
+    """A random PTZ target (legality is checked by the caller, which redraws)."""
+    if args.foveate > 0:          # foveated: zoomed-out and centred views most common
+        f = args.foveate
+        while True:               # zoom: a half Gaussian from 0 (zoomed out), truncated at Z-1
+            z = int(round(abs(rng.gauss(0, f * (Z - 1)))))
+            if z < Z:
+                break
+        return z, _gauss_bin(PC, f * PC, P), _gauss_bin(TC, f * TC, T)
+    return min(Z - 1, int(rng.triangular(0, Z, Z * 0.7))), rng.randrange(P), rng.randrange(T)
+
+
 def walk(W, H, n):
     """n ticks of PTZ states: from (0, centre, centre) (zoomed out, centred), jumps (--slew N: greedy legal
     steps) to random legal targets, resting a few ticks at each."""
@@ -93,7 +118,9 @@ def walk(W, H, n):
             if goal is not None:
                 rest = rng.randint(lo, hi)
             while True:          # a random legal target, zoom biased in (reading text needs it)
-                g = (min(Z - 1, int(rng.triangular(0, Z, Z * 0.7))), rng.randrange(P), rng.randrange(T))
+                g = target()
+                sd = side(g[0], W, H)     # an axis with no room at this zoom: its centre (not a redraw,
+                g = (g[0], g[1] if W > sd else PC, g[2] if H > sd else TC)    # which would make zoom 0 rare)
                 if legal(*g, W, H) and g != st:
                     goal = g
                     break
