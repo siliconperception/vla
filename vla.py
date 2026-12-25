@@ -654,6 +654,19 @@ parser.add_argument('--cd_tau', default=None, metavar='T1,...,TH',
                          'block). An architecture switch: applies to a loaded model and is restored by --load. '
                          'E.g. 2.5,3.5,8.6,43,290,1000. With --cd_band F the gate stays: T_h becomes head h\'s fixed '
                          'base window and its decay window moves within [T_h/F, T_h F] per token')
+parser.add_argument('--cd_beta', default=None, metavar='B1,...,BH',
+                    help='--convdelta: fixed write strength: head h writes with the constant beta B_h in (0, 2) on '
+                         'every token (no beta gate). The same syntax as --cd_tau (H values for every block, or one '
+                         'set per block separated by ";"). With --cd_tau as well the gates conv is unused. An '
+                         'architecture switch: applies to a loaded model and is restored by --load')
+parser.add_argument('--cd_init_tau', default=None, metavar='T1,...,TH',
+                    help='--convdelta, a new model only (ignored with --load: the learned values are kept): head '
+                         'h\'s initial base window T_h (ticks), lam = -log T_h, still learned; the gate starts at '
+                         'zero, so each head starts at tau = T_h. The same syntax as --cd_tau. Overrides --cd_windows')
+parser.add_argument('--cd_init_beta', default=None, metavar='B1,...,BH',
+                    help='--convdelta, a new model only (ignored with --load): head h\'s initial write strength '
+                         'B_h in (0, 1), the beta gate\'s bias = logit(B_h) (its weights start at zero), still '
+                         'learned. The same syntax as --cd_tau. Default: 0.5 (bias 0)')
 parser.add_argument('--cd_windows', default=None, metavar='LO:HI,...',
                     help='--convdelta: base windows per block, log-spaced from LO to HI over its heads; one '
                          'LO:HI for every block, or one per block (default 4:4096). Given with --load, it '
@@ -1513,12 +1526,12 @@ _ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer'
               'learn_regs', 'lmu', 'attn', 'attn_ch', 'attn_heads', 'attn_dim', 'attn_age', 'read_rmsnorm',
               'layers', 'write_gate', 'convdelta', 'cd_heads', 'cd_dim', 'cd_taps', 'lm', 'grid_hist', 'grid_spiral', 'grid_rings',
               'cd_convs', 'cd_fw', 'cd_fw_kernel', 'cd_fw_dk', 'cd_neg', 'cd_band', 'cd_gamma', 'cd_stem', 'cd_delta_first', 'grid_conv1d', 'cd_recur',
-              'cd_no_res', 'cd_no_cat', 'cd_no_gp', 'cd_mem_res', 'cd_mix_out', 'cd_mix_ch', 'cd_no_bn', 'cd_tau',
+              'cd_no_res', 'cd_no_cat', 'cd_no_gp', 'cd_mem_res', 'cd_mix_out', 'cd_mix_ch', 'cd_no_bn', 'cd_tau', 'cd_beta',
               'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil', 'cd_act', 'cd_tau_cap', 'dec_pool', 'cd_vec')
 # architecture switches that can be loaded onto a trained model: when given on the command line,
 # the given value wins over the checkpoint's
 _ARCH_SWITCHES = ('word_vocab', 'cd_neg', 'cd_band', 'cd_gamma', 'cd_taps', 'grid_hist', 'grid_spiral', 'convdelta', 'cd_tau',
-                  'cd_qkv_conv', 'dec_tree_kernels', 'dec_relu', 'dec_bn', 'cd_tau_cap')
+                  'cd_qkv_conv', 'dec_tree_kernels', 'dec_relu', 'dec_bn', 'cd_tau_cap', 'cd_beta')
 
 
 def _parse_mix():
@@ -2374,16 +2387,16 @@ def _convfw_scan(q, k, v, b, loga, reset, S0, chunk=8):
     return torch.cat(outs, 1), S_
 
 
-def _block_taus(tau, n, H):
-    """--cd_tau -> one comma list (or None) per block: the same H windows for every block, H per block
-    separated by ';', or all n*H in one list, block by block."""
+def _block_taus(tau, n, H, flag='--cd_tau'):
+    """--cd_tau (--cd_beta, --cd_init_tau, --cd_init_beta) -> one comma list (or None) per block: the same H
+    values for every block, H per block separated by ';', or all n*H in one list, block by block."""
     if not tau:
         return [None] * n
     t = str(tau)
     if ';' in t:
         parts = [p.strip() for p in t.split(';') if p.strip()]
         if len(parts) != n:
-            raise SystemExit(f'--cd_tau {tau}: {len(parts)} blocks given, the model has {n} (--convdelta)')
+            raise SystemExit(f'{flag} {tau}: {len(parts)} blocks given, the model has {n} (--convdelta)')
         return parts
     v = [x.strip() for x in t.split(',') if x.strip()]
     if len(v) == n * H and n > 1:
@@ -2410,7 +2423,8 @@ class ConvDeltaBlock(nn.Module):
 
     def __init__(self, C, H, d, taps, S, bn_momentum=0.1, n_convs=2, fw=0, fw_chunk=2, fw_kernel=0, fw_dk=64,
                  neg=False, band=0.0, gamma=False, delta_first=False, recur=False, no_res=False,
-                 mem_res=False, mix_out=False, mix_ch=0, no_bn=False, tau=None, qkv_conv=None, ceil=False, act='relu'):
+                 mem_res=False, mix_out=False, mix_ch=0, no_bn=False, tau=None, qkv_conv=None, ceil=False, act='relu',
+                 beta=None):
         super().__init__()
         self.res = not no_res                  # --cd_no_res: no residual adds around the convs ...
         self.mem_res = self.res or bool(mem_res)   # ... nor (unless --cd_mem_res) around the memory
@@ -2517,6 +2531,13 @@ class ConvDeltaBlock(nn.Module):
                 with torch.no_grad():
                     self.lam.copy_(-torch.log(torch.tensor(self.tau_c)))
             self.lam.requires_grad_(False)
+        # --cd_beta: a fixed write strength per head (no beta gate)
+        self.beta_c = [float(x) for x in str(beta).split(',') if x.strip()] if beta else None
+        if self.beta_c is not None:
+            if len(self.beta_c) != H or not all(0 < x < 2 for x in self.beta_c):
+                raise SystemExit(f'--cd_beta {beta}: {H} values in (0, 2), one per head (--cd_heads)')
+            if neg:
+                raise SystemExit('--cd_beta does not combine with --cd_neg')
         self.out = nn.Conv2d((H + self.fw) * d, C, 1)
         if self.mem_res:             # (no add here: the default init, else the convs see a constant)
             with torch.no_grad():    # --cd_out_init F: F x the default init instead of zero (bias zero)
@@ -2648,7 +2669,10 @@ class ConvDeltaBlock(nn.Module):
         q, k, v = qkv.to(u.dtype).view(M, 3, H, d, P).permute(1, 0, 4, 2, 3).unbind(0)
         q, k = F.normalize(q, dim=-1), F.normalize(k, dim=-1)
         gb, ga = self.gates(u).view(M, 2, H, P).permute(1, 0, 3, 2).unbind(0)
-        beta = torch.sigmoid(gb)
+        if self.beta_c is not None:  # --cd_beta: constant per head
+            beta = torch.tensor(self.beta_c, device=gb.device, dtype=gb.dtype).expand_as(gb).contiguous()
+        else:
+            beta = torch.sigmoid(gb)
         if self.neg is not None:
             beta = beta * (1 + torch.tanh(self.neg(u).view(M, H, P).transpose(1, 2)))
         if self.tau is not None:     # --cd_tau: constant per head
@@ -3535,7 +3559,8 @@ class VLAModel(nn.Module, _HubMixin):
                  convdelta=0, cd_heads=6, cd_dim=32, cd_taps=4, cd_chunk=64, grid_hist=0, grid_spiral=False, grid_rings=False,
                  cd_convs=2, cd_fw=0, cd_fw_chunk=2, cd_fw_kernel=0, cd_fw_dk=64, cd_neg=False, cd_band=0.0, cd_gamma=False,
                  cd_stem=0, cd_delta_first=False, grid_conv1d=0,
-                 cd_recur=False, cd_no_res=False, cd_no_cat=False, cd_no_gp=False, cd_mem_res=False, cd_mix_out=False, cd_mix_ch=0, cd_no_bn=False, cd_tau=None, cd_qkv_conv=None, cd_ceil=False, cd_act='relu', cd_vec=False):
+                 cd_recur=False, cd_no_res=False, cd_no_cat=False, cd_no_gp=False, cd_mem_res=False, cd_mix_out=False, cd_mix_ch=0, cd_no_bn=False, cd_tau=None, cd_qkv_conv=None, cd_ceil=False, cd_act='relu', cd_vec=False,
+                 cd_beta=None):
         super().__init__()
         self.cd_vec = bool(cd_vec)   # --cd_vec: the blocks pass one token vector, not the feature map
         from transformers import AutoModelForCausalLM
@@ -3740,7 +3765,8 @@ class VLAModel(nn.Module, _HubMixin):
                                                 bool(cd_recur), bool(cd_no_res), bool(cd_mem_res),
                                                 bool(cd_mix_out), int(cd_mix_ch or 0), bool(cd_no_bn),
                                                 _block_taus(cd_tau, int(convdelta), int(cd_heads))[i], cd_qkv_conv,
-                                                bool(cd_ceil), str(cd_act or 'relu'))
+                                                bool(cd_ceil), str(cd_act or 'relu'),
+                                                _block_taus(cd_beta, int(convdelta), int(cd_heads), '--cd_beta')[i])
                                  for i in range(int(convdelta)))
                    if convdelta else None)
         self.cd_chunk, self.cd_ckpt = int(cd_chunk), False   # cd_ckpt: checkpoint each block (seq)
@@ -5290,7 +5316,7 @@ model = VLAModel(S=args.context, n_hidden=args.n_hidden, c_context=args.c_contex
                  grid_hist=args.grid_hist, grid_spiral=args.grid_spiral, grid_rings=args.grid_rings, cd_convs=args.cd_convs, cd_fw=args.cd_fw, cd_fw_chunk=args.cd_fw_chunk,
                  cd_fw_kernel=args.cd_fw_kernel, cd_fw_dk=args.cd_fw_dk, cd_neg=args.cd_neg, cd_band=args.cd_band, cd_gamma=args.cd_gamma,
                  cd_stem=args.cd_stem, cd_delta_first=args.cd_delta_first,
-                 grid_conv1d=args.grid_conv1d, cd_recur=args.cd_recur, cd_no_res=args.cd_no_res, cd_no_cat=args.cd_no_cat, cd_no_gp=args.cd_no_gp, cd_mem_res=args.cd_mem_res, cd_mix_out=args.cd_mix_out, cd_mix_ch=args.cd_mix_ch, cd_no_bn=args.cd_no_bn, cd_chunk=args.cd_chunk, cd_tau=args.cd_tau, cd_qkv_conv=args.cd_qkv_conv, cd_ceil=args.cd_ceil, cd_act=args.cd_act,
+                 grid_conv1d=args.grid_conv1d, cd_recur=args.cd_recur, cd_no_res=args.cd_no_res, cd_no_cat=args.cd_no_cat, cd_no_gp=args.cd_no_gp, cd_mem_res=args.cd_mem_res, cd_mix_out=args.cd_mix_out, cd_mix_ch=args.cd_mix_ch, cd_no_bn=args.cd_no_bn, cd_chunk=args.cd_chunk, cd_tau=args.cd_tau, cd_qkv_conv=args.cd_qkv_conv, cd_ceil=args.cd_ceil, cd_act=args.cd_act, cd_beta=args.cd_beta,
                  cd_vec=args.cd_vec,
                  up_windows=[float(w) for w in str(args.up_ema).split(',') if w.strip()] if args.up_ema else None)
 _VOCAB_KEYS = ('tok_embed.weight', 'text_dec.lmhead.weight')
@@ -5456,6 +5482,32 @@ if args.cd_windows and model.cd is not None and (_cd_grown or not (
             _b.lam.copy_(-torch.log(_w))
     print('--cd_windows: base windows ' + ' | '.join(
         ' '.join(f'{w:g}' for w in (1 / _b.lam.exp()).round().tolist()) for _b in model.cd), flush=True)
+if (args.cd_init_tau or args.cd_init_beta) and model.cd is not None:
+    if _loaded_ckpt is not None:
+        print('--cd_init_tau / --cd_init_beta: ignored with --load (the learned windows and gates kept)', flush=True)
+    else:                        # a new model: the base windows and the beta gate biases
+        with torch.no_grad():
+            for _f, _v in (('--cd_init_tau', args.cd_init_tau), ('--cd_init_beta', args.cd_init_beta)):
+                if not _v:
+                    continue
+                for _b, _l in zip(model.cd, _block_taus(_v, len(model.cd), model.cd[0].H, _f)):
+                    _x = torch.tensor([float(t) for t in _l.split(',') if t.strip()], dtype=torch.float64)
+                    if len(_x) != _b.H:
+                        raise SystemExit(f'{_f} {_v}: {_b.H} values per block, one per head (--cd_heads)')
+                    if _f == '--cd_init_tau':
+                        if not bool((_x > 0).all()):
+                            raise SystemExit(f'{_f} {_v}: positive windows')
+                        _b.lam.copy_(-torch.log(_x).to(_b.lam.dtype))
+                    else:
+                        if not bool(((_x > 0) & (_x < 1)).all()):
+                            raise SystemExit(f'{_f} {_v}: write strengths in (0, 1)')
+                        _b.gates.bias[:_b.H].copy_(torch.log(_x / (1 - _x)).to(_b.gates.bias.dtype))
+        if args.cd_init_tau:
+            print('--cd_init_tau: base windows ' + ' | '.join(
+                ' '.join(f'{w:.3g}' for w in (1 / _b.lam.exp()).tolist()) for _b in model.cd), flush=True)
+        if args.cd_init_beta:
+            print('--cd_init_beta: initial beta ' + ' | '.join(
+                ' '.join(f'{x:.2f}' for x in torch.sigmoid(_b.gates.bias[:_b.H]).tolist()) for _b in model.cd), flush=True)
 if model.cd is not None and any(_b.tau_c for _b in model.cd):   # --cd_tau + --cd_band: over the loaded lam
     with torch.no_grad():
         for _b in model.cd:
