@@ -639,6 +639,19 @@ parser.add_argument('--tau_pl_shape', default='1.35,1,7850,0.6', metavar='B,TMIN
                          '1 tick; TMIN one token; TMAX 7850, the 99th percentile FineWeb-Edu document length '
                          '(pythia tokens), beyond which, with a reset at each document start, a longer window '
                          'makes no difference')
+parser.add_argument('--tau_ladder', default=0.0, type=float, metavar='LAMBDA',
+                    help='--convdelta: a weight-decay-like pull of each head\'s window toward a ladder: in every block '
+                         'the H heads, ranked by their mean log tau (after the gate and --cd_tau_cap) over the window, '
+                         'are pulled toward H targets log-spaced over --tau_ladder_range, the shortest head to the '
+                         'lowest; LAMBDA x the mean over heads of (mean log tau - log target)^2 per block, averaged '
+                         'over the blocks, added to the training loss as a gradient on log a in backward (no loss '
+                         'term: it survives the checkpoint recompute). The per-token gate keeps its spread around '
+                         'each head\'s centre. Ramped from 0 over --tau_ladder_ramp steps of this launch. MEM lines '
+                         'add LAD (the block\'s mean squared distance in log tau, unscaled). Training only')
+parser.add_argument('--tau_ladder_range', default='1:4096', metavar='LO:HI',
+                    help='--tau_ladder: the lowest and highest target window (ticks)')
+parser.add_argument('--tau_ladder_ramp', default=200000, type=int, metavar='N',
+                    help='--tau_ladder: LAMBDA ramps linearly from 0 over the first N steps of this launch')
 parser.add_argument('--tau_l2_ref', default=1024.0, type=float, metavar='TICKS',
                     help='--tau_l2: the window that costs LAMBDA (a head held there: LAMBDA / (blocks x heads))')
 parser.add_argument('--cd_qkv_conv', default=None, metavar='SxSxT',
@@ -2233,6 +2246,26 @@ class _TauL2(torch.autograd.Function):
         tau = -1.0 / loga.float().clamp_max(-1e-6)
         return g + (ctx.c * 2.0 * tau ** 3).to(g.dtype), None
 
+class _TauLadder(torch.autograd.Function):
+    """Identity on log a [M, P, H]; backward adds c x d/d(log a) of sum_h (m_h - t_h)^2, m_h the mean of log tau
+    = -log(-log a) over (M, P): per element c 2 (m_h - t_h) / N (-1 / log a)."""
+    @staticmethod
+    def forward(ctx, loga, c, t):
+        ctx.save_for_backward(loga, t)
+        ctx.c = c
+        return loga.view_as(loga)
+
+    @staticmethod
+    def backward(ctx, g):
+        loga, t = ctx.saved_tensors
+        la = loga.float().clamp_max(-1e-12)
+        m = (-torch.log(-la)).mean((0, 1))                              # [H]
+        n = la.shape[0] * la.shape[1]
+        add = ctx.c * 2.0 * (m - t) / n * (-1.0 / la)
+        return g + add.to(g.dtype), None, None
+
+
+_ladder_step = 0                     # --tau_ladder: the training step (for the ramp)
 _PL_NB = 48                          # --tau_pl: histogram bins over log tau
 
 
@@ -2689,12 +2722,31 @@ class ConvDeltaBlock(nn.Module):
             loga = self._tau_l2(loga)
         if self.training and args.tau_pl and loga.requires_grad:
             loga = self._tau_pl(loga)
+        if self.training and args.tau_ladder and loga.requires_grad:
+            loga = self._tau_ladder(loga)
         if self.training:            # for the STEP line's tau, beta and the MEM lines
             with torch.no_grad():
                 self.stats = torch.stack([-torch.log((-loga.detach().float()).clamp_min(1e-12)).mean((0, 1)),
                                           beta.detach().float().mean((0, 1))])
                 self.tau_hi = -1.0 / loga.detach().float().amax((0, 1))   # each head's largest tau
         return q, k, v, beta, loga
+
+    def _tau_ladder(self, loga):
+        """--tau_ladder: loga unchanged, the ladder penalty's gradient added in backward; the heads ranked by their
+        mean log tau in this call, each pulled toward its rank's log-spaced target. Weighted by this call's share
+        of a training window (a window may run in chunks). Records LAD for the MEM lines."""
+        lo, hi = (float(x) for x in str(args.tau_ladder_range).split(':'))
+        H = loga.shape[-1]
+        with torch.no_grad():
+            m = (-torch.log((-loga.detach().float()).clamp_min(1e-12))).mean((0, 1))
+            tg = torch.linspace(math.log(lo), math.log(hi), H, device=loga.device)
+            t = torch.empty_like(m)
+            t[torch.argsort(m)] = tg                                        # rank r -> the r-th target
+            self.lad_pen = float(((m - t) ** 2).mean())
+        ramp = min(1.0, max(0, _ladder_step - _start_step) / args.tau_ladder_ramp) if args.tau_ladder_ramp else 1.0
+        share = loga.shape[0] / max(1, args.batch * args.bptt)
+        coef = args.tau_ladder * ramp * share / (H * max(1, int(args.convdelta or 1)))
+        return _TauLadder.apply(loga, coef, t)
 
     def _tau_l2(self, loga):
         """--tau_l2: loga unchanged, with the penalty's gradient added in backward (no loss term:
@@ -8516,6 +8568,8 @@ def _mem_lines(step):
                 tail += f' L2 {float(b.tau_pen):.2e}'
             if args.tau_pl and getattr(b, 'tau_pl_kl', None) is not None:
                 tail += f' PL {b.tau_pl_kl:.3f}'
+            if args.tau_ladder and getattr(b, 'lad_pen', None) is not None:
+                tail += f' LAD {b.lad_pen:.3f}'
         G = 6                                        # heads per line: keeps a line under ~270 characters
         for h0 in range(0, b.H, G):
             hs = range(h0, min(b.H, h0 + G))
@@ -11071,6 +11125,7 @@ try:
                 optimizer.step()
                 _wema_step()
                 _dw_tick(i)
+                _ladder_step = i
                 _dead_tick(i)
                 _pt('optimizer')
                 _sharp_probe(i, Xb, Yb, Rb, _blk_start)
@@ -11150,6 +11205,7 @@ try:
                     _win_opt.zero_grad()
                 _wema_step()
                 _dw_tick(i)
+                _ladder_step = i
                 _dead_tick(i)
                 _pt('optimizer')
                 # recompute this step's (--bptt: the block's) states with the updated weights
