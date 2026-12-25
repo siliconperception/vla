@@ -34,8 +34,7 @@
 #   generation GENSCORE min_p (left), GENSCORE / EVALG fluency % (right)
 #   eval diag  EVALW warm penalty (left), EVAL runaway % and GENSCORE rep1 % (right)
 #   data       ep_* passes (left), ex_* examples and steps/s from the wall clock (right)
-#   other      'tau': any STEP column not named above (tau, beta, win*, loss_<corpus>, ...), so nothing is dropped;
-#              --tokenizer byte: a dashed line at the mean document length in bytes (DOC_BYTES) of each corpus trained on
+#   other      'tau': any STEP column not named above (tau, beta, win*, loss_<corpus>, ...), so nothing is dropped
 #   dw         DW lines: per weight group, u the mean update per optimizer step relative to the weights
 #              (left, log) and r net move / path length (right; dotted, with the 1/sqrt(K) jitter floor)
 #   babylm     eval accuracy %: EVALBL macro per BabyLM suite (blimp, supplement, ewok, entity; circles, ema solid,
@@ -95,7 +94,7 @@ parser.add_argument('--arg_restarts', default=False, action='store_true',
 parser.add_argument('--constants', default=False, action='store_true',
                     help='draw STEP columns that are constant over the plotted range (default: not drawn, value in the header)')
 parser.add_argument('--view', default='default', choices=['default', 'all'],
-                    help='default: restarts, loss, grad/lr, tau (the other STEP columns, with the mean document length of --tokenizer byte runs), EVALBL and SHARP; all: every panel')
+                    help='default: restarts, loss, grad/lr, tau (the other STEP columns), EVALBL and SHARP; all: every panel')
 parser.add_argument('--save', default=None, help='write the chart to this file instead of showing it')
 parser.add_argument('--dpi', default=110, type=int, help='--save resolution')
 args = parser.parse_args()
@@ -799,9 +798,6 @@ if 'data' in axes:
     legend(ax, hs, 'upper left')
 
 # other STEP columns (the tau panel) -----------------------------------------------------------
-# the mean document length in UTF-8 bytes (a sample of the local shards: fineweb sample-10BT 120K docs, 8 row groups
-# of each of the 15 files, median 1,815, 10-90% 541-6,168; mini-fineweb 124K docs, median 2,603, 10-90% 1,118-6,610)
-DOC_BYTES = {'fineweb': 3113, 'minifw': 3669}
 if 'other' in axes:
     ax = axes['other']
     hs = []
@@ -835,18 +831,6 @@ if 'other' in axes:
             a_.set_ylim(lo - 0.35 * r, hi + 0.08 * r)
             if ks == ['beta']:          # beta = sigmoid(.): its natural range
                 a_.set_ylim(0, 1)
-    # the mean document length of each corpus trained on, in tokens: a dashed line on the axis that holds tau
-    # (known only in bytes, so --tokenizer byte runs only)
-    ta = next((a_ for a_, ks, _ in groups if 'tau' in ks), None)
-    if ta is not None and d['tokenizer'] == 'byte':
-        for i, c in enumerate(sorted(_train & set(DOC_BYTES))):
-            y = DOC_BYTES[c]
-            hs.append(ta.axhline(y, color=EV_COLORS[(i + 2) % 5], linestyle='--', linewidth=1.0, alpha=0.8,
-                                 label=f'{c} mean doc {y:,} bytes'))
-            lo, hi = ta.get_ylim()
-            if not lo <= y <= hi:
-                r = max(hi, y) - min(lo, y)
-                ta.set_ylim(min(lo, y - 0.35 * r), max(hi, y + 0.08 * r))
     legend(ax, hs, 'lower right')
 
 # DW: weight movement per group ----------------------------------------------------------------
