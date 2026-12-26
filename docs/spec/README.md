@@ -1,10 +1,10 @@
 # VLA functional specification (model)
 
 This is what the model computes, tick by tick, for the published configuration (`siliconperception/vla`,
-run v802, a byte-level ConvDelta model). It specifies the function, not an implementation. `vla.py` is the
+run v803, a byte-level ConvDelta model). It specifies the function, not an implementation. `vla.py` is the
 reference: where this text and the code disagree, the code is right and this text is a bug.
 
-![One clock tick of the model](../figures/vla_v802.svg)
+![One clock tick of the model](../figures/vla_v803.svg)
 
 ## Dimensions
 
@@ -73,10 +73,10 @@ FIFO F_b. All four have this structure, each with its own weights:
      A lag never reaches back past the document start (the FIFO is zero there).
    - The 1,512 channels split into one query, key and value of width 24 per head; q and k are scaled to unit
      length per head (L2).
-   - β = σ(g_β) and α = exp(−2σ(g_α) / w_{b,h} − 1/65,536), with (g_β, g_α) = Conv1×1(u), 256 → 2 × 21 (weights and
+   - β = σ(g_β) and α = exp(−2σ(g_α) / w_{b,h}), with (g_β, g_α) = Conv1×1(u), 256 → 2 × 21 (weights and
      bias initialized to 0). β ∈ (0, 1) is the write strength. α ∈ (0, 1) is the decay: the head forgets over a
-     window of τ = −1/log α = 1 / (2σ(g_α)/w_{b,h} + 1/65,536) ticks: about w/2 at the least, and a smooth
-     ceiling keeps it below 65,536 (σ(g_α) → 0 keeps the memory almost unchanged). At g_α = 0, τ ≈ w. The base
+     window of τ = −1/log α = w_{b,h} / (2σ(g_α)) ticks, at least w/2 and with no upper bound (σ(g_α) → 0 keeps
+     the memory almost unchanged). At g_α = 0, τ = w. The base
      window w_{b,h} = exp(−λ_{b,h}) is a trained parameter per block and head, all started at 1 tick. The values the
      published weights have learned, and the mean per-byte window the gate opens in training (much longer than
      these bases), are listed on the [model card](https://huggingface.co/siliconperception/vla), since they change with
@@ -138,7 +138,7 @@ part of the state. There is no normalization to fold: every conv is followed onl
 
 ## The figure
 
-[`docs/figures/vla_v802.svg`](../figures/vla_v802.svg) draws one clock tick (40 ms at 25 Hz) in two
+[`docs/figures/vla_v803.svg`](../figures/vla_v803.svg) draws one clock tick (40 ms at 25 Hz) in two
 panes, 1920 × 2160. Colours encode the kind of operation, the same in both panes: grey hatched = fixed, no
 weights (the one-hot input, the identity output); violet = the input normalization and replication; blue = linear
 1×1 convs; green = conv 3×3 + ReLU; purple = the causal depthwise conv on q, k, v; yellow = the delta-rule memory
@@ -193,7 +193,7 @@ Left to right along the main line:
 3. Below, u fans out into five 1×1 convs ("per position: 21 heads × 24"): **1×1 conv → q** (query), **1×1 conv →
    k** (key) and **1×1 conv → v** (value) in blue, which all pass through one purple box, **dw conv 3×3 × 4
    ticks (causal) + residual**; q and k then each pass a brown **L2** box. **1×1 conv → β** ("write strength
-   σ(·)") and **1×1 conv → α** ("decay exp(−2 exp(λ) σ(·) − 2⁻¹⁶)") are orange. A dashed box under α, **document start:
+   σ(·)") and **1×1 conv → α** ("decay exp(−2 exp(λ) σ(·))") are orange. A dashed box under α, **document start:
    S and the FIFO zeroed**, marks the reset.
 4. k, v, β and α enter the large yellow **gated delta rule** box: "S ← α · S (I − β k kᵀ) + β v kᵀ", "erase what
    k pointed at, write v there, decay the rest by α", "per position, per head: d×d = 24×24, about 3d² MACs each
@@ -212,12 +212,12 @@ Left to right along the main line:
 
 Pane B's legend repeats the colours used there and adds: L2 (q, k scaled to unit length per head, which keeps S
 bounded), the conv 3×3 + ReLU (no BatchNorm; He init, bias 0), the causal depthwise conv on q, k, v (a FIFO of
-the 3 past ticks), the gate formulas β = σ(·) and α = exp(−2 exp(λ) σ(·) − 2⁻¹⁶) with λ per head, (+) as the residual
+the 3 past ticks), the gate formulas β = σ(·) and α = exp(−2 exp(λ) σ(·)) with λ per head, (+) as the residual
 add, and the note that S and the FIFO are reset at each document start.
 
 ## Training (for reference)
 
-- From scratch, in one continuous run (v791 to step 31,552,208, then continued from that checkpoint as v802), still going: the published weights are replaced
+- From scratch, in one continuous run (v791 to step 31,552,208, v802 to step 35,675,344, then v803, each continued from the last one's checkpoint), still going: the published weights are replaced
   as it improves, and the [model card](https://huggingface.co/siliconperception/vla) gives the step they were taken at, the
   bytes and updates so far, the scores, the training chart and the full log. A step is one tick (one byte) for
   each of 16 rows, so 16 bytes per step and 4,096 per optimizer update.
@@ -239,7 +239,7 @@ add, and the note that S and the FIFO are reset at each document start.
   became non-finite, the run resumed from its last checkpoint (at most 50,000 steps back) and went on with
   documents it had not read. The learning rate and the number of these restarts at the published step are on
   the [model card](https://huggingface.co/siliconperception/vla).
-- From step 31,552,208 two settings act on the windows: a smooth ceiling, log α − 1/65,536, so every window is 1/(1/τ_gate + 1/65,536) < 65,536 ticks (nothing clipped; the gate's gradient is unchanged), and a weight-decay-like pull toward a ladder: in each block the 21 heads, ranked by their mean log window, are pulled toward 21 targets log-spaced from 1 to 8,192 ticks, the shortest head to the lowest (0.01 × the mean squared distance in log τ, applied as a gradient on log α, ramped in over 200,000 steps). Before that step there was no penalty or prior on the windows. Cross-entropy is the mean over the bytes predicted.
+- From step 31,552,208 a weight-decay-like pull toward a ladder: in each block the 21 heads, ranked by their mean log window, are pulled toward 21 targets log-spaced from 1 to 8,192 ticks, the shortest head to the lowest (0.01 × the mean squared distance in log τ, applied as a gradient on log α). The ladder sees each window through a smooth ceiling, 1/(1/τ + 1/65,536), so its gradient stays bounded when a gate asks to keep its memory all but forever. From 31,552,208 to 35,675,344 (v802) the memory's own windows had that ceiling too; from 35,675,344 (v803) they have none. Before 31,552,208 there was no penalty or prior on the windows. Cross-entropy is the mean over the bytes predicted.
 - **Published weights:** an exponential moving average of the trained weights, θ̄ ← θ̄ + (θ − θ̄)/300 after every
   update, kept through the whole run. It removes most of the update-to-update noise; the
   [model card](https://huggingface.co/siliconperception/vla) gives how much it gains over the weights it averages.

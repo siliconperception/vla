@@ -1,8 +1,8 @@
 {
- "version": "v802",
- "tag": "v802",
+ "version": "v803",
+ "tag": "v803",
  "hf_repo": "siliconperception/vla",
- "run": "v802_v791_ladder",
+ "run": "v803_ladcap",
  "primary": "fineweb",
  "rows": 16,
  "tokens_per_update": 4096,

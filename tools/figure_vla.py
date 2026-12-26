@@ -1,6 +1,6 @@
 """Draw docs/figures/vla_<model>.svg: one clock tick of a VLA model, 16:9 (1920 x 1080).
 
-usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760|v761|v765|v778|v791|v802] [--out OUT]
+usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760|v761|v765|v778|v791|v802|v803] [--out OUT]
 
 v498: recurrent CNN + two order-2 Legendre memories (4096, 64 ticks) + copy + recall attention, never
 reset. v499: no registers, the recall attention's ring is the whole state, reset at each example.
@@ -70,12 +70,14 @@ input position of the 9x9 grid) and 21 heads of 24 per position (the same 3,919,
 windows (--cd_windows 1:1 --tau_pl 0); the lr ramped 0 -> 1.0 over 1M steps, then held.
 v802: v791 continued from its step 31,552,208 with each block's head windows pulled toward a log-spaced ladder
 1 ... 8,192 ticks (--tau_ladder 0.01 --tau_ladder_range 1:8192) and a smooth ceiling of 65,536 ticks on every
-window (--cd_tau_cap 65536: log a - 1/65536)."""
+window (--cd_tau_cap 65536: log a - 1/65536).
+v803: v802 continued from its step 35,675,344 with the memory's ceiling removed (--cd_tau_cap 0), kept only in
+the ladder's view of the windows (--tau_ladder_cap 65536)."""
 import argparse
 import re
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760', 'v761', 'v765', 'v778', 'v791', 'v802'))
+ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760', 'v761', 'v765', 'v778', 'v791', 'v802', 'v803'))
 ap.add_argument('--out', default=None)
 a = ap.parse_args()
 NAME = a.model                            # the title and file name
@@ -83,6 +85,9 @@ if a.model == 'v541':
     a.model = 'v540'                      # same model as v540
 if a.model in ('v594', 'v597'):
     a.model = 'v592'                      # same model as v592
+V803 = a.model == 'v803'                  # v802 with the memory's ceiling removed (the ladder keeps its own)
+if V803:
+    a.model = 'v802'
 V802 = a.model == 'v802'                  # v791 continued with a window ladder and a smooth window ceiling
 if V802:
     a.model = 'v791'
@@ -1348,7 +1353,8 @@ def draw_v536():
     if V802:                              # v791 continued: windows pulled toward a ladder, a smooth ceiling
         out[:] = [o.replace('all starting at 1 tick, free (no penalty)',
                             'all starting at 1 tick; from step 31.55M pulled toward a ladder 1 … 8,192 ticks')
-                  .replace('decay exp(−2 exp(λ) σ(·))', 'decay exp(−2 exp(λ) σ(·) − 2⁻¹⁶)')
+                  .replace('decay exp(−2 exp(λ) σ(·))', 'decay exp(−2 exp(λ) σ(·))' if V803 else
+                           'decay exp(−2 exp(λ) σ(·) − 2⁻¹⁶)')
                   for o in out]
     open(a.out or f'docs/figures/vla_{NAME}.svg', 'w').write('\n'.join(out))
 
