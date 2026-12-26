@@ -2275,6 +2275,7 @@ class _TauLadder(torch.autograd.Function):
 
 
 _ladder_step = 0                     # --tau_ladder: the training step (for the ramp)
+_LOG_TAU_CAP = 65536.0                # the STEP / MEM tau statistics: a display ceiling (ticks) when --cd_tau_cap is 0
 _TG_DECADES = (4, 5, 6, 7, 8)         # --cd_tau_cap: MEM lines' TG, shares of gate windows above 1e4 .. 1e8
 _PL_NB = 48                          # --tau_pl: histogram bins over log tau
 
@@ -2736,9 +2737,12 @@ class ConvDeltaBlock(nn.Module):
             loga = self._tau_ladder(loga)
         if self.training:            # for the STEP line's tau, beta and the MEM lines
             with torch.no_grad():
-                self.stats = torch.stack([-torch.log((-loga.detach().float()).clamp_min(1e-12)).mean((0, 1)),
+                # logged windows seen through a 65,536-tick ceiling when the memory has none (display only), so a
+                # gate asking to keep its memory forever (tau ~1e20) does not swamp the means: as --cd_tau_cap 65536
+                lg = loga.detach().float() - (0.0 if getattr(args, 'cd_tau_cap', 0) else 1.0 / _LOG_TAU_CAP)
+                self.stats = torch.stack([-torch.log((-lg).clamp_min(1e-12)).mean((0, 1)),
                                           beta.detach().float().mean((0, 1))])
-                self.tau_hi = -1.0 / loga.detach().float().amax((0, 1))   # each head's largest tau
+                self.tau_hi = -1.0 / lg.amax((0, 1))   # each head's largest tau
                 if getattr(args, 'cd_tau_cap', 0) or args.tau_ladder:   # the gate's own window, before any ceiling
                     cap_ = 1.0 / args.cd_tau_cap if getattr(args, 'cd_tau_cap', 0) else 0.0   # (exact inverse)
                     tg = (-(loga.detach().float() + cap_)).clamp_min(1e-30).reciprocal()
