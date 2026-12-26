@@ -68,6 +68,10 @@ parser.add_argument('--log', help='log file name', default='log')
 parser.add_argument('--since', default=None, type=float,
                     help='first step to plot (default: drop the startup transient, see --outliers)')
 parser.add_argument('--until', default=None, type=float, help='last step to plot')
+parser.add_argument('--yfrom', default=1e6, type=float,
+                    help='every y axis covers only the data from this step on (1M: the end of the lr ramp, so the '
+                         'loss zooms in on the flatter part); each panel keeps its own headroom and outlier cap. '
+                         '0: the whole run, every linear axis from 0')
 parser.add_argument('--head', help='remove first head STEP lines from log', default=0, type=int)
 parser.add_argument('--outliers', default=False, action='store_true',
                     help='plot every sample. By default the leading samples are dropped until '
@@ -1130,8 +1134,63 @@ fig.suptitle(head + '\n' + '   ·   '.join(facts), fontsize=10, x=0.01, ha='left
 fig.subplots_adjust(left=0.055, right=0.88, top=1 - 0.75 / fig.get_figheight(),
                     bottom=(0.45 + _extra_bottom) / fig.get_figheight())
 
+
+
+def _xy(a_):
+    """(x, y, points) of every data-space line and scatter on an axis (not axvlines, bands or text); points: a
+    cloud of markers (no connecting line), whose range is taken robustly."""
+    out = []
+    for l in a_.lines:
+        if l.get_transform() == a_.transData and np.size(l.get_ydata()):
+            out.append((np.asarray(l.get_xdata(), dtype=float), np.asarray(l.get_ydata(), dtype=float),
+                        l.get_linestyle() in ('None', '', ' ', 'none')))
+    for c in a_.collections:
+        if (hasattr(c, 'get_offsets') and len(c.get_offsets()) and c.get_offset_transform() == a_.transData
+                and type(c).__name__ == 'PathCollection'):
+            o = np.asarray(c.get_offsets(), dtype=float)
+            out.append((o[:, 0], o[:, 1], True))
+    return out
+
+
+def _yfrom(a_, x_from):
+    """Rescale an axis's y limits to its visible data at steps >= x_from, keeping the panel's headroom above and
+    below its data in proportion (in log10 on a log axis). Points outside the current limits (capped outliers)
+    stay out, and a cloud of single-step points (train loss, g1) counts from its 0.5th to 99.5th percentile.
+    Unchanged when the data from x_from on are flat or missing."""
+    lg = a_.get_yscale() == 'log'
+    f = (lambda v: np.log10(np.where(v > 0, v, np.nan))) if lg else (lambda v: v)
+    lo, hi = (float(v) for v in f(np.asarray(a_.get_ylim(), dtype=float)))
+    if not (np.isfinite(lo) and np.isfinite(hi) and hi > lo):
+        return
+    all_, new = [], []
+    for x, y, pts in _xy(a_):
+        y = f(y)
+        ok = np.isfinite(x) & np.isfinite(y) & (y >= lo) & (y <= hi)
+        for keep, dst in ((ok, all_), (ok & (x >= x_from), new)):
+            v = y[keep]
+            if pts and v.size > 50:
+                v = np.percentile(v, [0.5, 99.5])
+            dst.append(v)
+    all_, new = np.concatenate(all_ or [np.zeros(0)]), np.concatenate(new or [np.zeros(0)])
+    if not new.size or not all_.size:
+        return
+    d0, d1, n0, n1 = all_.min(), all_.max(), new.min(), new.max()
+    if not (n1 - n0 > 1e-9 * max(1.0, abs(n1)) and d1 > d0):
+        return
+    r = n1 - n0
+    below = min(0.5, max(0.03, (d0 - lo) / (d1 - d0)))     # bottom legend room kept; a 0-anchored panel loses its gap
+    above = min(3.0, max(0.05, (hi - d1) / (d1 - d0)))     # legend headroom kept
+    nlo, nhi = n0 - below * r, n1 + above * r
+    a_.set_ylim(*((10 ** nlo, 10 ** nhi) if lg else (nlo, nhi)))
+
+
+_zoom = args.yfrom and x1 > args.yfrom * 1.1 and x0 < args.yfrom
+for a_ in fig.axes:          # --yfrom: every y axis covers the data from that step on (the end of the lr ramp)
+    if _zoom and a_.get_visible() and a_.name == 'rectilinear' and a_.get_yscale() in ('linear', 'log'):
+        _yfrom(a_, args.yfrom)
+
 for a_ in fig.axes:                                 # every linear y axis starts at 0 (unless its data go below 0)
-    if a_.get_yscale() != 'linear' or not a_.get_visible() or a_.name != 'rectilinear':
+    if _zoom or a_.get_yscale() != 'linear' or not a_.get_visible() or a_.name != 'rectilinear':
         continue
     lo, hi = a_.get_ylim()
     ys = [np.asarray(l.get_ydata(), dtype=float) for l in a_.lines if np.size(l.get_ydata())]
