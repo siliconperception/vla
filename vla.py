@@ -650,6 +650,12 @@ parser.add_argument('--tau_ladder', default=0.0, type=float, metavar='LAMBDA',
                          'add LAD (the block\'s mean squared distance in log tau, unscaled). Training only')
 parser.add_argument('--tau_ladder_range', default='1:4096', metavar='LO:HI',
                     help='--tau_ladder: the lowest and highest target window (ticks)')
+parser.add_argument('--tau_ladder_cap', default=0.0, type=float, metavar='C',
+                    help='--tau_ladder: a smooth ceiling on the windows the ladder sees, log a - 1/C in its statistic '
+                         'and its gradient only (the memory keeps its own windows, --cd_tau_cap or none). The '
+                         'ladder\'s gradient on log a is proportional to the window, so a gate that asks to keep its '
+                         'memory forever (tau ~1e20 when sigmoid underflows) gives gradient spikes; this bounds the '
+                         'factor at C, so --cd_tau_cap can be 0 or large. 0: the memory\'s windows as they are')
 parser.add_argument('--tau_ladder_ramp', default=200000, type=int, metavar='N',
                     help='--tau_ladder: LAMBDA ramps linearly from 0 over the first N steps of this launch')
 parser.add_argument('--tau_l2_ref', default=1024.0, type=float, metavar='TICKS',
@@ -2250,19 +2256,22 @@ class _TauLadder(torch.autograd.Function):
     """Identity on log a [M, P, H]; backward adds c x d/d(log a) of sum_h (m_h - t_h)^2, m_h the mean of log tau
     = -log(-log a) over (M, P): per element c 2 (m_h - t_h) / N (-1 / log a)."""
     @staticmethod
-    def forward(ctx, loga, c, t):
+    def forward(ctx, loga, c, t, cap=0.0):
         ctx.save_for_backward(loga, t)
-        ctx.c = c
+        ctx.c, ctx.cap = c, cap
         return loga.view_as(loga)
 
     @staticmethod
     def backward(ctx, g):
         loga, t = ctx.saved_tensors
-        la = loga.float().clamp_max(-1e-12)
+        la = loga.float()
+        if ctx.cap:                                                     # --tau_ladder_cap: the ladder's own ceiling
+            la = la - 1.0 / ctx.cap
+        la = la.clamp_max(-1e-12)
         m = (-torch.log(-la)).mean((0, 1))                              # [H]
         n = la.shape[0] * la.shape[1]
         add = ctx.c * 2.0 * (m - t) / n * (-1.0 / la)
-        return g + add.to(g.dtype), None, None
+        return g + add.to(g.dtype), None, None, None
 
 
 _ladder_step = 0                     # --tau_ladder: the training step (for the ramp)
@@ -2730,8 +2739,9 @@ class ConvDeltaBlock(nn.Module):
                 self.stats = torch.stack([-torch.log((-loga.detach().float()).clamp_min(1e-12)).mean((0, 1)),
                                           beta.detach().float().mean((0, 1))])
                 self.tau_hi = -1.0 / loga.detach().float().amax((0, 1))   # each head's largest tau
-                if getattr(args, 'cd_tau_cap', 0):   # the gate's own window, before the ceiling (exact inverse)
-                    tg = (-(loga.detach().float() + 1.0 / args.cd_tau_cap)).clamp_min(1e-30).reciprocal()
+                if getattr(args, 'cd_tau_cap', 0) or args.tau_ladder:   # the gate's own window, before any ceiling
+                    cap_ = 1.0 / args.cd_tau_cap if getattr(args, 'cd_tau_cap', 0) else 0.0   # (exact inverse)
+                    tg = (-(loga.detach().float() + cap_)).clamp_min(1e-30).reciprocal()
                     self.tg_share = torch.stack([(tg > 10.0 ** e).float().mean() for e in _TG_DECADES])
         return q, k, v, beta, loga
 
@@ -2742,7 +2752,8 @@ class ConvDeltaBlock(nn.Module):
         lo, hi = (float(x) for x in str(args.tau_ladder_range).split(':'))
         H = loga.shape[-1]
         with torch.no_grad():
-            m = (-torch.log((-loga.detach().float()).clamp_min(1e-12))).mean((0, 1))
+            la = loga.detach().float() - (1.0 / args.tau_ladder_cap if args.tau_ladder_cap else 0.0)
+            m = (-torch.log((-la).clamp_min(1e-12))).mean((0, 1))
             tg = torch.linspace(math.log(lo), math.log(hi), H, device=loga.device)
             t = torch.empty_like(m)
             t[torch.argsort(m)] = tg                                        # rank r -> the r-th target
@@ -2750,7 +2761,7 @@ class ConvDeltaBlock(nn.Module):
         ramp = min(1.0, max(0, _ladder_step - _start_step) / args.tau_ladder_ramp) if args.tau_ladder_ramp else 1.0
         share = loga.shape[0] / max(1, args.batch * args.bptt)
         coef = args.tau_ladder * ramp * share / (H * max(1, int(args.convdelta or 1)))
-        return _TauLadder.apply(loga, coef, t)
+        return _TauLadder.apply(loga, coef, t, float(args.tau_ladder_cap or 0.0))
 
     def _tau_l2(self, loga):
         """--tau_l2: loga unchanged, with the penalty's gradient added in backward (no loss term:
@@ -8574,7 +8585,7 @@ def _mem_lines(step):
                 tail += f' PL {b.tau_pl_kl:.3f}'
             if args.tau_ladder and getattr(b, 'lad_pen', None) is not None:
                 tail += f' LAD {b.lad_pen:.3f}'
-            if getattr(args, 'cd_tau_cap', 0) and getattr(b, 'tg_share', None) is not None:
+            if getattr(b, 'tg_share', None) is not None:
                 tail += ' TG>1e4..8 %' + ''.join(f' {100 * x:.2g}' for x in b.tg_share.tolist())
         G = 6                                        # heads per line: keeps a line under ~270 characters
         for h0 in range(0, b.H, G):
