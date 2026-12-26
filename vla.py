@@ -2266,6 +2266,7 @@ class _TauLadder(torch.autograd.Function):
 
 
 _ladder_step = 0                     # --tau_ladder: the training step (for the ramp)
+_TG_DECADES = (4, 5, 6, 7, 8)         # --cd_tau_cap: MEM lines' TG, shares of gate windows above 1e4 .. 1e8
 _PL_NB = 48                          # --tau_pl: histogram bins over log tau
 
 
@@ -2729,6 +2730,9 @@ class ConvDeltaBlock(nn.Module):
                 self.stats = torch.stack([-torch.log((-loga.detach().float()).clamp_min(1e-12)).mean((0, 1)),
                                           beta.detach().float().mean((0, 1))])
                 self.tau_hi = -1.0 / loga.detach().float().amax((0, 1))   # each head's largest tau
+                if getattr(args, 'cd_tau_cap', 0):   # the gate's own window, before the ceiling (exact inverse)
+                    tg = (-(loga.detach().float() + 1.0 / args.cd_tau_cap)).clamp_min(1e-30).reciprocal()
+                    self.tg_share = torch.stack([(tg > 10.0 ** e).float().mean() for e in _TG_DECADES])
         return q, k, v, beta, loga
 
     def _tau_ladder(self, loga):
@@ -8570,6 +8574,8 @@ def _mem_lines(step):
                 tail += f' PL {b.tau_pl_kl:.3f}'
             if args.tau_ladder and getattr(b, 'lad_pen', None) is not None:
                 tail += f' LAD {b.lad_pen:.3f}'
+            if getattr(args, 'cd_tau_cap', 0) and getattr(b, 'tg_share', None) is not None:
+                tail += ' TG>1e4..8 %' + ''.join(f' {100 * x:.2g}' for x in b.tg_share.tolist())
         G = 6                                        # heads per line: keeps a line under ~270 characters
         for h0 in range(0, b.H, G):
             hs = range(h0, min(b.H, h0 + G))
