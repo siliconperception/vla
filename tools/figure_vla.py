@@ -1,6 +1,6 @@
 """Draw docs/figures/vla_<model>.svg: one clock tick of a VLA model, 16:9 (1920 x 1080).
 
-usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760|v761|v765|v778|v791] [--out OUT]
+usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760|v761|v765|v778|v791|v802] [--out OUT]
 
 v498: recurrent CNN + two order-2 Legendre memories (4096, 64 ticks) + copy + recall attention, never
 reset. v499: no registers, the recall attention's ring is the whole state, reset at each example.
@@ -67,12 +67,15 @@ target masking; trained on FineWeb by plain SGD, the lr ramped 0 -> 0.2 over 10K
 v791: v778 with 4 blocks of 9 convs (--convdelta 4 --cd_convs 9: every output of a block's convs depends on every
 input position of the 9x9 grid) and 21 heads of 24 per position (the same 3,919,104 memory values as v778's 7 x
 12), the convs He-initialized (--cd_mix_init he), every base window starting at 1 tick with no penalty on the
-windows (--cd_windows 1:1 --tau_pl 0); the lr ramped 0 -> 1.0 over 1M steps, then held."""
+windows (--cd_windows 1:1 --tau_pl 0); the lr ramped 0 -> 1.0 over 1M steps, then held.
+v802: v791 continued from its step 31,552,208 with each block's head windows pulled toward a log-spaced ladder
+1 ... 8,192 ticks (--tau_ladder 0.01 --tau_ladder_range 1:8192) and a smooth ceiling of 65,536 ticks on every
+window (--cd_tau_cap 65536: log a - 1/65536)."""
 import argparse
 import re
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760', 'v761', 'v765', 'v778', 'v791'))
+ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760', 'v761', 'v765', 'v778', 'v791', 'v802'))
 ap.add_argument('--out', default=None)
 a = ap.parse_args()
 NAME = a.model                            # the title and file name
@@ -80,6 +83,9 @@ if a.model == 'v541':
     a.model = 'v540'                      # same model as v540
 if a.model in ('v594', 'v597'):
     a.model = 'v592'                      # same model as v592
+V802 = a.model == 'v802'                  # v791 continued with a window ladder and a smooth window ceiling
+if V802:
+    a.model = 'v791'
 V791 = a.model == 'v791'                  # v778 with 4 blocks of 9 convs, 21 heads, windows from 1, He init
 if V791:
     a.model = 'v778'
@@ -1338,6 +1344,11 @@ def draw_v536():
                   .replace('starting log-spaced over the heads: 1 … 64 ticks, pulled toward a power-law spread',
                            'all starting at 1 tick, free (no penalty)')
                   .replace('conv 3×3 + ReLU (no BatchNorm)', 'conv 3×3 + ReLU (no BatchNorm; He init, bias 0)')
+                  for o in out]
+    if V802:                              # v791 continued: windows pulled toward a ladder, a smooth ceiling
+        out[:] = [o.replace('all starting at 1 tick, free (no penalty)',
+                            'all starting at 1 tick; from step 31.55M pulled toward a ladder 1 … 8,192 ticks')
+                  .replace('decay exp(−2 exp(λ) σ(·))', 'decay exp(−2 exp(λ) σ(·) − 2⁻¹⁶)')
                   for o in out]
     open(a.out or f'docs/figures/vla_{NAME}.svg', 'w').write('\n'.join(out))
 

@@ -6,8 +6,9 @@ tick in and out. Its input is only the current byte, one-hot, copied to every gr
 follow, each nine 3 × 3 convolutions with ReLU (no normalization; nine are enough for every grid position to see
 every other) and a 1 × 1 around a skip, then an associative memory at every grid position (21 heads of 24 × 24)
 written by the gated delta rule, each head forgetting over its own learned time scale (all started at 1 tick,
-which the input can halve or stretch without limit). Every clock tick the model reads one byte, updates its
-memories, and the average of the last block's grid is the next byte's 256 logits. It is trained completely from scratch, in one run on a single consumer GPU (an NVIDIA RTX 4090), so the results are broadly reproducible.
+which the input can halve or stretch, up to a smooth ceiling of 65,536 ticks; from step 31,552,208 each block's
+heads are pulled toward a ladder of windows from 1 to 8,192 ticks). Every clock tick the model reads one byte, updates its
+memories, and the average of the last block's grid is the next byte's 256 logits. It is trained completely from scratch, in one continuous run on a single consumer GPU (an NVIDIA RTX 4090), so the results are broadly reproducible.
 
 Most commercial applications for autonomous, agile robots do not require superintelligence. They need
 conversational common sense, grounded in and modulated by what the device perceives: sound, video, touch. To
@@ -73,7 +74,8 @@ Each tick (see [docs/spec](docs/spec/README.md) for the exact computation):
      skip, giving u (nine 3 × 3 layers reach 8 positions in every direction: each output sees the whole grid);
    - at every grid position, computes 21 heads of query q, key k, value v (1 × 1 convolutions plus a causal
      depthwise 3 × 3 convolution over the last 4 ticks; q and k unit length), a write strength β and a decay α,
-     α = exp(−2σ(g) / w) with a learned base window w per head (all started at 1 tick);
+     α = exp(−2σ(g) / w − 1/65,536) with a learned base window w per head (all started at 1 tick), so no
+     window reaches 65,536 ticks;
    - updates each head's 24 × 24 memory M by the gated delta rule, M ← α M (I − β k kᵀ) + β v kᵀ: decay,
      erase what was stored at key k, write v there;
    - reads M q and adds it to u through a 1 × 1 convolution.
@@ -109,10 +111,15 @@ RUN=(--dataset fineweb --mix fineweb:1 --shards 14 --shard_offset 1 --full_shuff
     --eval_interval 50000 --checkpoint 50000
     --save checkpoint/my_run.pt --log log/exp.my_run)
 
-# {{VERSION}}, from scratch, in one run; the model card gives the step the published weights were taken at
-# (--run_steps N stops there; a resume, --load checkpoint/my_run.pt with the same flags, goes on in the same data
-# order past every document already read)
-python vla.py "${RUN[@]}"
+# v791: from scratch to step 31,552,208 (--run_steps 31552208; a resume, --load checkpoint/my_run.pt with the same
+# flags, goes on in the same data order past every document already read)
+python vla.py "${RUN[@]}" --run_steps 31552208
+
+# {{VERSION}}: v791's checkpoint continued with a smooth ceiling of 65,536 ticks on every window and each block's
+# heads pulled toward a ladder of windows log-spaced from 1 to 8,192 ticks (ramped in over 200,000 steps); the
+# model card gives the step the published weights were taken at
+python vla.py "${RUN[@]}" --load checkpoint/my_run.pt \
+    --cd_tau_cap 65536 --tau_ladder 0.01 --tau_ladder_range 1:8192 --tau_ladder_ramp 200000
 ```
 
 The published weights are this run's running average (`--use_ema 300` on `--load` gives the same weights from a

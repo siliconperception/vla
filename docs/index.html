@@ -93,14 +93,14 @@
       <a href="https://github.com/siliconperception/vla/blob/main/docs/spec/README.md">Functional spec</a>
       <a href="https://github.com/siliconperception/vla/tree/main/paper">Paper (in preparation)</a>
     </nav>
-    <p class="note">Current release: <b>v791</b> (code tag <a href="https://github.com/siliconperception/vla/tree/v791">v791</a>); weights at step <span data-m="step" data-f="int">…</span> (<span data-m="tokens" data-f="tok">…</span> training bytes), updated <span data-m="date">…</span>. Trained completely from scratch, in one run on a single consumer GPU (an NVIDIA RTX 4090), so the results are broadly reproducible. <span id="live-status"></span></p>
+    <p class="note">Current release: <b>v802</b> (code tag <a href="https://github.com/siliconperception/vla/tree/v802">v802</a>); weights at step <span data-m="step" data-f="int">…</span> (<span data-m="tokens" data-f="tok">…</span> training bytes), updated <span data-m="date">…</span>. Trained completely from scratch, in one continuous run on a single consumer GPU (an NVIDIA RTX 4090), so the results are broadly reproducible. <span id="live-status"></span></p>
   </header>
 
   <figure>
-    <a class="fig" href="figures/vla_v791.svg" title="Open the full-size figure">
-      <img src="figures/vla_v791.svg" alt="Block diagram of one clock tick, in two panes. Top: the current byte, one-hot, is copied to every position of a 9x9 grid and mixed by a 1x1 convolution, then passes through four ConvDelta blocks, each nine 3x3 conv-ReLU layers and a 1x1 convolution around a skip, then a delta-rule memory with its state S whose read is added back; the average over the grid is the next byte's logits, and the sampled byte is fed back as the next input. Bottom: one block in detail, with the query, key and value projections and their causal conv over the last 4 ticks, the write strength and decay gates, the gated delta rule update of the 24x24 memory per head and position, and its read.">
+    <a class="fig" href="figures/vla_v802.svg" title="Open the full-size figure">
+      <img src="figures/vla_v802.svg" alt="Block diagram of one clock tick, in two panes. Top: the current byte, one-hot, is copied to every position of a 9x9 grid and mixed by a 1x1 convolution, then passes through four ConvDelta blocks, each nine 3x3 conv-ReLU layers and a 1x1 convolution around a skip, then a delta-rule memory with its state S whose read is added back; the average over the grid is the next byte's logits, and the sampled byte is fed back as the next input. Bottom: one block in detail, with the query, key and value projections and their causal conv over the last 4 ticks, the write strength and decay gates, the gated delta rule update of the 24x24 memory per head and position, and its read.">
     </a>
-    <figcaption>One clock tick of the published model (v791). Top: the whole model, text only: the
+    <figcaption>One clock tick of the published model (v802). Top: the whole model, text only: the
     current byte, one-hot, on every position of the 9 × 9 grid, four ConvDelta blocks, and the decoder (the mean
     over the grid, which is the next byte's logits). Bottom: one block, nine 3 × 3 convs and a 1 × 1 around a
     skip, then a gated delta-rule memory at every grid position (21 heads of 24 × 24). The
@@ -111,7 +111,7 @@
     <div class="fact"><b>500 Hz</b><span>target tick rate on one chip, with the same work every tick</span></div>
     <div class="fact"><b>5.4 M</b><span>values of state, fixed in size: 4 blocks × 81 positions × 21 heads of 24 × 24 memories, and the last 3 ticks of their inputs</span></div>
     <div class="fact"><b>23.9 M</b><span>trained parameters, all in the convolutions, small enough to hold every weight in on-chip SRAM</span></div>
-    <div class="fact"><b><span data-m="windows_range" data-f="range">learned</span></b><span>ticks: the learned base windows of each block's 21 heads in the current weights (all initialized to 1); the input stretches each byte's window from half that without limit</span></div>
+    <div class="fact"><b><span data-m="windows_range" data-f="range">learned</span></b><span>ticks: the learned base windows of each block's 21 heads in the current weights (all initialized to 1; from step 31.55M pulled toward a ladder 1 … 8,192); the input stretches each byte's window from half that up to a smooth ceiling of 65,536</span></div>
   </div>
 
   <h2>How a tick works</h2>
@@ -122,7 +122,7 @@
     for every grid position to see every other, and a 1 × 1 convolution, around a skip.</li>
     <li>At every grid position, 1 × 1 convolutions and a short causal convolution over the last 4 ticks give 21
     heads of query, key and value; two more give a write strength β and a decay α. Each head forgets over its own
-    learned time scale, which the input can halve or stretch without limit. Each head's 24 × 24 memory is updated by the
+    learned time scale, which the input can halve or stretch, up to a smooth ceiling of 65,536 ticks. Each head's 24 × 24 memory is updated by the
     gated delta rule, M ← α M (I − β k kᵀ) + β v kᵀ: decay, erase what was stored at key k, write v there. It is
     read with the query and added back through a 1 × 1 convolution.</li>
     <li>The last block's grid is averaged to one vector of 256 (no weights): those are the next byte's logits.
@@ -164,10 +164,10 @@
     <a class="fig" href="https://huggingface.co/siliconperception/vla/blob/main/train.png" title="Open the chart on Hugging Face">
       <img src="https://huggingface.co/siliconperception/vla/resolve/main/train.png" alt="Stacked charts of the training run of the published weights against the step: training loss and held-out FineWeb eval of the trained weights and of their running average; gradient norm and learning rate; mean memory window and write strength; and the measured sharpness lambda against 2 over the learning rate." loading="lazy">
     </a>
-    <figcaption>The run that produced the published weights (v791), from scratch to step
+    <figcaption>The run that produced the published weights (v802), from scratch to step
     <span data-m="step" data-f="int">…</span>, drawn from its log. From top: training loss and held-out FineWeb
     eval, of the trained weights (blue) and their running average (green, the published weights); gradient norm and
-    learning rate (ramped from 0 to 1.0 over the first million steps, then held); mean memory window τ and write
+    learning rate (ramped from 0 to 1.0 over the first million steps, then held; v791 to step 31,552,208, then v802); mean memory window τ and write
     strength β; and the measured sharpness λ against 2/η, the stability edge of plain gradient descent. The chart is also on Hugging Face as <a href="https://huggingface.co/siliconperception/vla/blob/main/train.svg">SVG</a>, and the
     <a href="https://huggingface.co/siliconperception/vla/blob/main/train.log">full training log</a> (plain text) is there
     with the weights.</figcaption>

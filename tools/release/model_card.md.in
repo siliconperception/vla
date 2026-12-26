@@ -28,10 +28,11 @@ byte, one-hot, copied to every grid position. Four residual ConvDelta blocks fol
 ReLU layers (no normalization anywhere in the model), enough for every grid position to see every other within
 the block, and a 1 × 1 conv around a skip; then, at every grid position, 21 heads of a 24 × 24 associative memory
 written by the gated delta rule and read by a query. Each head forgets over a learned base window, all started at
-1 tick and now {{WINDOWS_RANGE}} ticks, which the input can halve or stretch without limit, byte by byte. Every
+1 tick and now {{WINDOWS_RANGE}} ticks, which the input can halve or stretch, byte by byte, up to a smooth
+ceiling of 65,536 ticks. Every
 tick the model reads one byte, updates its memories, and the average of the last block's grid is the next byte's
 256 logits: there is no output layer. The state, the memories and a 3-tick buffer of their inputs, is 5.4 M values
-that never grow. It is trained completely from scratch, in one run on a single consumer GPU (an NVIDIA RTX 4090), so the results are broadly reproducible.
+that never grow. It is trained completely from scratch, in one continuous run on a single consumer GPU (an NVIDIA RTX 4090), so the results are broadly reproducible.
 
 It is the text-trained core of a vision-language-action design. Most commercial applications for autonomous,
 agile robots do not require superintelligence; they need conversational common sense, grounded in and modulated by
@@ -77,14 +78,14 @@ code of this release, and later `main` keeps loading these weights.
 | State | 5,388,768 values, fixed in size: per block 81 positions × 21 heads × 24 × 24 memories (3,919,104 in all) and the last 3 ticks of q, k, v (1,469,664) |
 | Input | the current byte, one-hot over 256, copied to all 81 positions and mixed 1×1 (256 → 256): in effect a learned 256-wide byte embedding |
 | Blocks | 4 × ConvDelta at 256 channels: u = x + 1×1(9 × (3×3 conv, ReLU)), then 1×1 q, k, v (plus a causal depthwise 3×3 conv over the last 4 ticks), β, α, a gated delta-rule memory per position and head, and x′ = u + 1×1 out(read) |
-| Memory | M ← α M (I − β k kᵀ) + β v kᵀ, read M q; q, k unit length; β and α computed from the input every tick; α = exp(−2σ(g) / w) with a learned base window w per head (all started at 1 tick, learned freely), so each byte's window is w / (2σ(g)): at least w/2, with no upper bound |
+| Memory | M ← α M (I − β k kᵀ) + β v kᵀ, read M q; q, k unit length; β and α computed from the input every tick; α = exp(−2σ(g) / w − 1/65,536) with a learned base window w per head (all started at 1 tick), so each byte's window is 1 / (2σ(g)/w + 1/65,536): at least about w/2 and always below 65,536 ticks |
 | Readout | the last block's output averaged over the 81 grid positions: those 256 numbers are the next byte's logits (no weights) |
 | Tokenizer | none: UTF-8 bytes (256), plus `<NUL>` as an input (all zeros: a document start, "nothing this tick") |
 | Compute | about 1.95 G multiply-accumulates per tick, the same every tick; every conv streams row by row |
 
 ## Training
 
-- From scratch, in one run ({{VERSION}}) with one architecture, so far {{STEP}} steps, one byte per row per step,
+- From scratch, in one continuous run (v791 to step 31,552,208, then continued from that checkpoint as {{VERSION}}), so far {{STEP}} steps, one byte per row per step,
   16 rows ({{TOKENS}} bytes, {{UPDATES}} optimizer updates). Each row trains on 256-tick windows, all ticks of a
   window at once (the memories through an exact chunked parallel scan); the state carries on between windows and
   the gradient stops at a window's start.
@@ -94,7 +95,8 @@ code of this release, and later `main` keeps loading these weights.
   50,000 steps and only logged (the bottom panel of the chart): after the ramp it sits at about 2/η, the edge of
   stability. {{NAN_RESTARTS}}
 - The convs are initialized for ReLU (He: normal, std √(2/fan-in), bias 0), so the signal keeps its size through
-  the nine layers; each block's 1 × 1 after them starts as the identity. No penalty or prior on the windows.
+  the nine layers; each block's 1 × 1 after them starts as the identity.
+- From step 31,552,208 two settings act on the windows: a smooth ceiling, log α − 1/65,536, so every window is 1/(1/τ_gate + 1/65,536) < 65,536 ticks (nothing clipped; the gate's gradient is unchanged), and a weight-decay-like pull toward a ladder: in each block the 21 heads, ranked by their mean log window, are pulled toward 21 targets log-spaced from 1 to 8,192 ticks, the shortest head to the lowest (0.01 × the mean squared distance in log τ, applied as a gradient on log α, ramped in over 200,000 steps). Before that step there was no penalty or prior on the windows.
 - The published weights are a running average of the trained weights (an exponential moving average with a
   time constant of 300 updates, kept through the whole run), not the last update's weights. Over the last 200,000
   steps it scored {{EMA_GAIN}} nats per byte lower on FineWeb than the weights it averages.
