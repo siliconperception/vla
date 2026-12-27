@@ -2282,7 +2282,6 @@ class _TauLadder(torch.autograd.Function):
 
 
 _ladder_step = 0                     # --tau_ladder: the training step (for the ramp)
-_LOG_TAU_CAP = 65536.0                # the STEP line's tau: a display ceiling (ticks) when --cd_tau_cap is 0 (MEM: none)
 _MEM_Q_ROWS = 8192                   # MEM p50 / p90: rows (token x position) sampled per head per training call
 _TG_DECADES = (4, 5, 6, 7, 8)         # --cd_tau_cap: MEM lines' TG, shares of gate windows above 1e4 .. 1e8
 _PL_NB = 48                          # --tau_pl: histogram bins over log tau
@@ -2563,7 +2562,7 @@ class ConvDeltaBlock(nn.Module):
         w = torch.logspace(math.log10(4), math.log10(4096), H) if H > 1 else torch.tensor([64.0])
         self.lam = nn.Parameter(-torch.log(w))
         self.scan_ckpt = True        # each scan chunk checkpointed (off under a block checkpoint)
-        self.stats = None            # training: [2, H], the last window's mean log tau and mean beta per head
+        self.stats = None            # training: [2, H], the last window's mean 1/tau and mean beta per head
         self.mem_acc, self.mem_n = None, 0   # MEM lines: [3, H] sums since the last MEM line (see _proj)
         # --cd_band F: the window stays within [w/F, w F] and w is fixed
         self.band = float(band or 0)
@@ -2746,12 +2745,10 @@ class ConvDeltaBlock(nn.Module):
             loga = self._tau_ladder(loga)
         if self.training:            # for the STEP line's tau, beta and the MEM lines
             with torch.no_grad():
-                # logged windows seen through a 65,536-tick ceiling when the memory has none (display only), so a
-                # gate asking to keep its memory forever (tau ~1e20) does not swamp the means: as --cd_tau_cap 65536
-                lg = loga.detach().float() - (0.0 if getattr(args, 'cd_tau_cap', 0) else 1.0 / _LOG_TAU_CAP)
-                self.stats = torch.stack([-torch.log((-lg).clamp_min(1e-12)).mean((0, 1)),
+                # per head, this call's mean forgetting rate 1/tau = -log a (uncapped: the STEP line's tau is
+                # 1 / its mean, the harmonic-mean window) and mean write strength
+                self.stats = torch.stack([-loga.detach().float().mean((0, 1)),
                                           beta.detach().float().mean((0, 1))])
-                self.tau_hi = -1.0 / lg.amax((0, 1))   # each head's largest tau
                 # MEM lines, uncapped and averaged over every training call since the last MEM line (weighted
                 # by its rows): the mean forgetting rate 1/tau = -log a (hm = 1 / its mean, the harmonic-mean
                 # window: no single gate can swamp it) and the median and 90th percentile of log tau (a sample)
@@ -11320,11 +11317,14 @@ try:
             if args.optimizer == 'sgd':
                 line += ' mom {:5.3f}'.format(_g0.get('momentum', 0.0))
             if model.cd is not None and model.cd[0].stats is not None:
-                # the memories: tau, the geometric mean over blocks of the slowest head's (geometric) mean
-                # effective window in ticks; beta, the mean write strength
+                # the memories: tau, the harmonic-mean window (ticks) over every head, block, token and grid
+                # position of the last training window, uncapped (1 / the mean of 1/tau = -log a; until
+                # 2026-12-27 the slowest head's geometric mean seen through a 65,536-tick ceiling); beta, the
+                # mean write strength
                 _st = torch.stack([b.stats for b in model.cd])
-                line += ' tau {:8.1f} beta {:6.4f}'.format(_st[:, 0].max(1).values.mean().exp().item(),
-                                                             _st[:, 1].mean().item())
+                _hm = 1.0 / max(_st[:, 0].mean().item(), 1e-300)
+                line += ' tau {} beta {:6.4f}'.format(f'{_hm:8.1f}' if _hm < 1e7 else f'{_hm:8.2e}',   # plain: parsers
+                                                     _st[:, 1].mean().item())
             else:
                 flat = (model.regs(model.dff) if model.K else model.dff).reshape(-1)
                 line += ' dff_mean {:12.5f} dff_std {:12.5f} dff_max {:11.3f}'.format(
