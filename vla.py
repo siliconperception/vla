@@ -686,6 +686,11 @@ parser.add_argument('--cd_init_beta', default=None, metavar='B1,...,BH',
                     help='--convdelta, a new model only (ignored with --load): head h\'s initial write strength '
                          'B_h in (0, 1), the beta gate\'s bias = logit(B_h) (its weights start at zero), still '
                          'learned. The same syntax as --cd_tau. Default: 0.5 (bias 0)')
+parser.add_argument('--cd_fixed_windows', default=False, action=argparse.BooleanOptionalAction,
+                    help='--convdelta: freeze each head\'s base window w (exp(-lam)) at its starting value, '
+                         'e.g. a ladder from --cd_windows 1:8192; the gate stays as it is (log a = -(1/w) 2 '
+                         'sigmoid(g), the window at least w/2 and free to grow), only w is no longer learned. '
+                         'Does not combine with --tau_ladder. Restored by --load')
 parser.add_argument('--cd_windows', default=None, metavar='LO:HI,...',
                     help='--convdelta: base windows per block, log-spaced from LO to HI over its heads; one '
                          'LO:HI for every block, or one per block (default 4:4096). Given with --load, it '
@@ -1546,11 +1551,12 @@ _ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer'
               'layers', 'write_gate', 'convdelta', 'cd_heads', 'cd_dim', 'cd_taps', 'lm', 'grid_hist', 'grid_spiral', 'grid_rings',
               'cd_convs', 'cd_fw', 'cd_fw_kernel', 'cd_fw_dk', 'cd_neg', 'cd_band', 'cd_gamma', 'cd_stem', 'cd_delta_first', 'grid_conv1d', 'cd_recur',
               'cd_no_res', 'cd_no_cat', 'cd_no_gp', 'cd_mem_res', 'cd_mix_out', 'cd_mix_ch', 'cd_no_bn', 'cd_tau', 'cd_beta',
-              'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil', 'cd_act', 'cd_tau_cap', 'dec_pool', 'cd_vec')
+              'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil', 'cd_act', 'cd_tau_cap', 'dec_pool', 'cd_vec',
+              'cd_fixed_windows')
 # architecture switches that can be loaded onto a trained model: when given on the command line,
 # the given value wins over the checkpoint's
 _ARCH_SWITCHES = ('word_vocab', 'cd_neg', 'cd_band', 'cd_gamma', 'cd_taps', 'grid_hist', 'grid_spiral', 'convdelta', 'cd_tau',
-                  'cd_qkv_conv', 'dec_tree_kernels', 'dec_relu', 'dec_bn', 'cd_tau_cap', 'cd_beta')
+                  'cd_qkv_conv', 'dec_tree_kernels', 'dec_relu', 'dec_bn', 'cd_tau_cap', 'cd_beta', 'cd_fixed_windows')
 
 
 def _parse_mix():
@@ -5553,6 +5559,14 @@ if args.cd_windows and model.cd is not None and (_cd_grown or not (
             _b.lam.copy_(-torch.log(_w))
     print('--cd_windows: base windows ' + ' | '.join(
         ' '.join(f'{w:g}' for w in (1 / _b.lam.exp()).round().tolist()) for _b in model.cd), flush=True)
+if getattr(args, 'cd_fixed_windows', False) and model.cd is not None:
+    if args.tau_ladder:
+        raise SystemExit('--cd_fixed_windows does not combine with --tau_ladder (the windows are fixed already)')
+    for _b in model.cd:
+        _b.lam.requires_grad_(False)
+    print('--cd_fixed_windows: base windows frozen at ' + ' | '.join(
+        ' '.join(f'{w:g}' for w in (1 / _b.lam.exp()).round().tolist()) for _b in model.cd)
+          + ' (the gate still lengthens each from w/2)', flush=True)
 if (args.cd_init_tau or args.cd_init_beta) and model.cd is not None:
     if _loaded_ckpt is not None:
         print('--cd_init_tau / --cd_init_beta: ignored with --load (the learned windows and gates kept)', flush=True)
