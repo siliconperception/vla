@@ -689,7 +689,8 @@ parser.add_argument('--cd_init_beta', default=None, metavar='B1,...,BH',
 parser.add_argument('--cd_fixed_windows', default=False, action=argparse.BooleanOptionalAction,
                     help='--convdelta: freeze each head\'s base window w (exp(-lam)) at its starting value, '
                          'e.g. a ladder from --cd_windows 1:8192; the gate stays as it is (log a = -(1/w) 2 '
-                         'sigmoid(g), the window at least w/2 and free to grow), only w is no longer learned. '
+                         'sigmoid(g), the window at least w/2 and free to grow; with --cd_ceil, tau = 0.05 + 2 w sigmoid(g), '
+                         'below a fixed ceiling 2w + 0.05), only w is no longer learned. '
                          'Does not combine with --tau_ladder. Restored by --load')
 parser.add_argument('--cd_windows', default=None, metavar='LO:HI,...',
                     help='--convdelta: base windows per block, log-spaced from LO to HI over its heads; one '
@@ -5566,7 +5567,8 @@ if getattr(args, 'cd_fixed_windows', False) and model.cd is not None:
         _b.lam.requires_grad_(False)
     print('--cd_fixed_windows: base windows frozen at ' + ' | '.join(
         ' '.join(f'{w:g}' for w in (1 / _b.lam.exp()).round().tolist()) for _b in model.cd)
-          + ' (the gate still lengthens each from w/2)', flush=True)
+          + (' (--cd_ceil: the gate shortens each from a ceiling 2w + 0.05)' if args.cd_ceil
+             else ' (the gate still lengthens each from w/2)'), flush=True)
 if (args.cd_init_tau or args.cd_init_beta) and model.cd is not None:
     if _loaded_ckpt is not None:
         print('--cd_init_tau / --cd_init_beta: ignored with --load (the learned windows and gates kept)', flush=True)
