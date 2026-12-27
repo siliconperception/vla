@@ -621,7 +621,7 @@ parser.add_argument('--tau_l2', default=0.0, type=float, metavar='LAMBDA',
                          'and heads of each block, averaged over the blocks, added to the training loss. Its pull '
                          '(2 LAMBDA tau^2 per e-fold) grows with the window, so it reins in runaway windows and '
                          'hardly touches short ones. Without --cd_band the windows are unbounded: start them short '
-                         'with --cd_windows (e.g. 1:16). Training only; the MEM lines give each head\'s largest tau')
+                         'with --cd_windows (e.g. 1:16). Training only; the MEM lines give each head\'s windows (hm, p50, p90)')
 parser.add_argument('--tau_pl', default=0.0, type=float, metavar='LAMBDA',
                     help='--convdelta: pull the distribution of every token\'s decay window tau = -1/log a (after the '
                          'gate) toward a target (--tau_pl_shape): a share P0 below TMIN, of any shape (windows '
@@ -2282,7 +2282,8 @@ class _TauLadder(torch.autograd.Function):
 
 
 _ladder_step = 0                     # --tau_ladder: the training step (for the ramp)
-_LOG_TAU_CAP = 65536.0                # the STEP / MEM tau statistics: a display ceiling (ticks) when --cd_tau_cap is 0
+_LOG_TAU_CAP = 65536.0                # the STEP line's tau: a display ceiling (ticks) when --cd_tau_cap is 0 (MEM: none)
+_MEM_Q_ROWS = 8192                   # MEM p50 / p90: rows (token x position) sampled per head per training call
 _TG_DECADES = (4, 5, 6, 7, 8)         # --cd_tau_cap: MEM lines' TG, shares of gate windows above 1e4 .. 1e8
 _PL_NB = 48                          # --tau_pl: histogram bins over log tau
 
@@ -2563,6 +2564,7 @@ class ConvDeltaBlock(nn.Module):
         self.lam = nn.Parameter(-torch.log(w))
         self.scan_ckpt = True        # each scan chunk checkpointed (off under a block checkpoint)
         self.stats = None            # training: [2, H], the last window's mean log tau and mean beta per head
+        self.mem_acc, self.mem_n = None, 0   # MEM lines: [3, H] sums since the last MEM line (see _proj)
         # --cd_band F: the window stays within [w/F, w F] and w is fixed
         self.band = float(band or 0)
         if self.band:
@@ -2750,6 +2752,16 @@ class ConvDeltaBlock(nn.Module):
                 self.stats = torch.stack([-torch.log((-lg).clamp_min(1e-12)).mean((0, 1)),
                                           beta.detach().float().mean((0, 1))])
                 self.tau_hi = -1.0 / lg.amax((0, 1))   # each head's largest tau
+                # MEM lines, uncapped and averaged over every training call since the last MEM line (weighted
+                # by its rows): the mean forgetting rate 1/tau = -log a (hm = 1 / its mean, the harmonic-mean
+                # window: no single gate can swamp it) and the median and 90th percentile of log tau (a sample)
+                r = -loga.detach().float().flatten(0, -2)                    # [M*P, H] 1/tau per tick
+                smp = r[::max(1, r.shape[0] // _MEM_Q_ROWS)]
+                ql = torch.quantile(-torch.log(smp.clamp_min(1e-38)),
+                                    torch.tensor([0.5, 0.9], device=r.device), dim=0)   # [2, H] log tau
+                acc = torch.cat([r.mean(0, keepdim=True), ql]) * loga.shape[0]
+                self.mem_acc = acc if self.mem_acc is None else self.mem_acc + acc
+                self.mem_n += loga.shape[0]
                 if getattr(args, 'cd_tau_cap', 0) or args.tau_ladder:   # the gate's own window, before any ceiling
                     cap_ = 1.0 / args.cd_tau_cap if getattr(args, 'cd_tau_cap', 0) else 0.0   # (exact inverse)
                     tg = (-(loga.detach().float() + cap_)).clamp_min(1e-30).reciprocal()
@@ -8581,9 +8593,12 @@ def _kfmt(x):
 
 
 def _mem_lines(step):
-    """MEM, one line per ConvDelta block, per head: w the base window (ticks), tau the effective window
-    (geometric mean over the last training window), beta the mean write strength, S the mean Frobenius
-    norm of the memory in the training state. Training only (the statistics come from its windows)."""
+    """MEM, one line per ConvDelta block and group of heads, per head: w the base window (ticks); hm, p50 and p90
+    the effective window tau = -1/log a (ticks), uncapped, over every token, grid position and training call
+    since the last MEM line: hm = 1 / mean(1/tau), the harmonic mean (the head's mean forgetting rate per tick,
+    robust to the few gates that keep their memory forever), p50 and p90 the median and 90th percentile (each
+    call's, from a sample, averaged in log); beta the mean write strength (last training window); S the mean
+    Frobenius norm of the memory in the training state. Training only (the statistics come from its windows)."""
     if model.cd is None or model.cd[0].stats is None:
         return
     dff, off = model.dff, 0
@@ -8595,27 +8610,33 @@ def _mem_lines(step):
             Sv = Sm.norm(dim=2).mean((0, 2)).tolist()
         off += b.state_ch
         w = b.tau or (-b.lam.detach().float()).exp().tolist()   # (--cd_tau: the fixed windows)
-        lt, be = b.stats.tolist()
-        mx = b.tau_hi.tolist() if getattr(b, 'tau_hi', None) is not None else None
+        be = b.stats[1].tolist()
+        if b.mem_acc is not None:
+            a = (b.mem_acc / max(1, b.mem_n)).double()
+            hm = (1.0 / a[0].clamp_min(1e-300)).tolist()
+            p50, p90 = a[1].exp().tolist(), a[2].exp().tolist()
+            b.mem_acc, b.mem_n = None, 0
+        else:
+            hm = p50 = p90 = [float('nan')] * b.H
         tail = ''                                    # the block's penalties, on its last line
-        if mx is not None:
-            if args.tau_l2 and getattr(b, 'tau_pen', None) is not None:
-                tail += f' L2 {float(b.tau_pen):.2e}'
-            if args.tau_pl and getattr(b, 'tau_pl_kl', None) is not None:
-                tail += f' PL {b.tau_pl_kl:.3f}'
-            if args.tau_ladder and getattr(b, 'lad_pen', None) is not None:
-                tail += f' LAD {b.lad_pen:.3f}'
-            if getattr(b, 'tg_share', None) is not None:
-                tail += ' TG>1e4..8 %' + ''.join(f' {100 * x:.2g}' for x in b.tg_share.tolist())
-        G = 6                                        # heads per line: keeps a line under ~270 characters
+        if args.tau_l2 and getattr(b, 'tau_pen', None) is not None:
+            tail += f' L2 {float(b.tau_pen):.2e}'
+        if args.tau_pl and getattr(b, 'tau_pl_kl', None) is not None:
+            tail += f' PL {b.tau_pl_kl:.3f}'
+        if args.tau_ladder and getattr(b, 'lad_pen', None) is not None:
+            tail += f' LAD {b.lad_pen:.3f}'
+        if getattr(b, 'tg_share', None) is not None:
+            tail += ' TG>1e4..8 %' + ''.join(f' {100 * x:.2g}' for x in b.tg_share.tolist())
+        G = 4                                        # heads per line: keeps a line under ~230 characters
         for h0 in range(0, b.H, G):
             hs = range(h0, min(b.H, h0 + G))
             grp = f' h{h0:2}-{hs[-1]:<2}' if b.H > G else ''
             _emit(f'MEM step {step:10} block {bi:2}{grp} w' + ''.join(f'{w[h]:6.0f}' for h in hs) +   # fixed widths: columns align
-                  ' tau' + ''.join(' ' + _kfmt(math.exp(lt[h])) for h in hs) +
+                  ' hm' + ''.join(' ' + _kfmt(hm[h]) for h in hs) +
+                  ' p50' + ''.join(' ' + _kfmt(p50[h]) for h in hs) +
+                  ' p90' + ''.join(' ' + _kfmt(p90[h]) for h in hs) +
                   ' beta' + ''.join(f'{be[h]:5.2f}' for h in hs) +
                   (' S' + ''.join(f'{Sv[h]:8.2f}' for h in hs) if Sv is not None else '') +
-                  (' max' + ''.join(' ' + _kfmt(mx[h]) for h in hs) if mx is not None else '') +
                   (tail if hs[-1] == b.H - 1 else ''))
 
 
