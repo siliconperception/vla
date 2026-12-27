@@ -674,7 +674,8 @@ if 'distance' in axes:
 if 'optimizer' in axes:
     ax = axes['optimizer']
     hs = []
-    if 'g1' in cols:                    # the last update's norm at each STEP line (grad averages --monitor updates)
+    if 'g1' in cols:                    # logs before 2026-12-27: g1 the last update's norm, grad the mean of
+                                        # --monitor updates (from then on grad is the last update's, no g1)
         hs += ax.plot(step, cols['g1'], '.', color='#ffb74d', markersize=1.5, alpha=0.4, label='g1 (last update)')
     if 'grad' in cols:
         ax.plot(step, cols['grad'], '.', color='y', markersize=1, alpha=0.3)    # a point cloud, as tau and beta

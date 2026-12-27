@@ -11312,9 +11312,11 @@ try:
             _T0 = None
         if i % args.monitor == 0 and larr:
             _g0 = optimizer.param_groups[0]
+            # grad: the last update's grad norm (until 2026-12-27 the mean of the last --monitor updates,
+            # with the last one as g1 at the end of the line)
             line = 'STEP {:10} wall {} loss {:12.9f} grad {:12.6f} lr {:10.9f}'.format(
                 i, datetime.datetime.now(), torch.stack(larr[-args.monitor:]).mean().item(),
-                np.mean(garr[-args.monitor:]), _g0['lr'])
+                garr[-1] if garr else float('nan'), _g0['lr'])
             if args.optimizer == 'sgd':
                 line += ' mom {:5.3f}'.format(_g0.get('momentum', 0.0))
             if model.cd is not None and model.cd[0].stats is not None:
@@ -11341,8 +11343,6 @@ try:
             for n, a in carr.items():
                 v = torch.stack(a[-args.monitor:]).float().cpu().numpy()
                 line += f' loss_{n} {np.nanmean(v) if np.isfinite(v).any() else float("nan"):6.3f}'
-            if garr:                 # g1: the last update's grad norm (grad is the mean of the last --monitor
-                line += f' g1 {garr[-1]:.6f}'   # updates'); last on the line, so readers by position are unaffected
             _emit(line)
             if _tok_buf:
                 t = torch.stack(list(_tok_buf)).tolist()
