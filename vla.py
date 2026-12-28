@@ -9643,9 +9643,12 @@ for _T in [int(float(t)) for t in args.weight_ema.split(',') if t]:
     _c = _upgrade_state_dict(_c) if _c is not None else None     # (renamed parameters, as the weights)
     if _c is not None:               # (parameters frozen since, e.g. lam under --cd_band, leave the average)
         _c = {n: v for n, v in _c.items() if n in _live}
+    # a weight saved in the checkpoint but frozen there (e.g. lam under --cd_fixed_windows, now trainable) is not
+    # in its average; frozen, its average is its value, so it starts from the loaded weight like a new one
+    _was_frozen = set(_upgrade_state_dict((_loaded_ckpt or {}).get('state_dict') or {}).keys())
     if _c is not None and set(_c) <= set(_live) and \
             all(any(n.startswith(f'cd.{i}.') for i in _cd_grown) or any(re.match(r_, n) for r_ in _new_names)
-                for n in set(_live) - set(_c)):
+                or n in _was_frozen for n in set(_live) - set(_c)):
         _wema[_T] = {n: _grow_rows(_c[n] if n in _c else _live[n].detach(), _live[n]).to(_live[n].device).clone()
                      for n in _live}
         print(f'--weight_ema: T={_T} average restored from the checkpoint' +
