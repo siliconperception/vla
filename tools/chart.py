@@ -35,9 +35,10 @@
 #   eval diag  EVALW warm penalty (left), EVAL runaway % and GENSCORE rep1 % (right)
 #   data       ep_* passes (left), ex_* examples and steps/s from the wall clock (right)
 #   other      'tau': any STEP column not named above (tau, beta, win*, loss_<corpus>, ...), so nothing is dropped.
-#              With MEM lines (p50) the STEP tau is replaced by the MEM scatter: every head's median effective
-#              window over its base window, p50 / w (left, log), one point per head per MEM step, coloured by block
-#              (deep = warm), lines at 1 (the base window) and 0.5 (the default gate's floor w/2); beta stays right
+#              With MEM lines (p50) the STEP tau is replaced by the heads' median effective window over their base
+#              window, p50 / w (left, log), at each MEM step: three lines, the geometric mean over the low, mid and
+#              high thirds of every block's ladder, and lines at 1 (the base window) and 0.5 (the default gate's
+#              floor w/2); beta stays right
 #   dw         DW lines: per weight group, u the mean update per optimizer step relative to the weights
 #              (left, log) and r net move / path length (right; dotted, with the 1/sqrt(K) jitter floor)
 #   babylm     eval accuracy %: EVALBL macro per BabyLM suite (blimp, supplement, ewok, entity; circles, ema solid,
@@ -850,28 +851,28 @@ if 'other' in axes:
     if small:
         groups.append((twin(ax, '#bdbdbd'), small, ' (right)'))
     if mem:
-        _blocks = sorted({b for v in mem.values() for b, _ in v})
-        _bcol = {b: plt.get_cmap('plasma')(0.12 + 0.76 * i / max(1, len(_blocks) - 1)) for i, b in enumerate(_blocks)}
+        # the heads in thirds of each block's ladder (by head index, short to long base windows): low, mid, high;
+        # each line the geometric mean of p50 / w over its heads in every block
+        _H = 1 + max(h for v in mem.values() for _, h in v)
+        _thirds = np.array_split(np.arange(_H), 3)
         ss = np.array(list(mem))
-        gap = float(np.median(np.diff(ss))) if ss.size > 1 else (x1 - x0) * 0.02
-        for i, b in enumerate(_blocks):             # a small step offset per block, so the blocks sit side by side
-            xs, ys = [], []
-            for s_, v in mem.items():
-                for (bb, h), (w_, p_) in v.items():
-                    if bb == b and w_ > 0 and p_ > 0:
-                        xs.append(s_ + (i - (len(_blocks) - 1) / 2) * 0.09 * gap)
-                        ys.append(p_ / w_)
-            hs.append(ax.scatter(xs, ys, s=4, color=_bcol[b], alpha=0.7, linewidths=0, label=f'block {b}'))
+        for name, hh, c in zip(('low w', 'mid w', 'high w'), _thirds, ('#4fc3f7', '#ffd54f', '#f06292')):   # not beta's green
+            hset = set(hh.tolist())
+            ys = np.array([np.exp(np.mean([np.log(p_ / w_) for (_, h), (w_, p_) in v.items()
+                                           if h in hset and w_ > 0 and p_ > 0] or [np.nan])) for v in mem.values()])
+            hs += ax.plot(ss, ys, '.-', color=c, markersize=3, linewidth=1.2, alpha=0.9,
+                          label=f'{name} (heads {hh[0]}-{hh[-1]})')
         hs += ax.plot([x0, x1], [1, 1], '-', color='w', linewidth=0.8, alpha=0.4, label='p50 = w')
         hs += ax.plot([x0, x1], [0.5, 0.5], ':', color='w', linewidth=1.0, alpha=0.6, label='w/2 (gate floor)')
         ax.set_yscale('log')
         _logticks(ax)
-        allr = np.array([p_ / w_ for v in mem.values() for w_, p_ in v.values() if w_ > 0 and p_ > 0])
-        lo_, hi_ = np.percentile(allr, [0.2, 99.8])
-        ax.set_ylim(min(0.4, lo_ / 1.15), max(1.3, hi_ * 1.6))
+        allr = np.concatenate([l.get_ydata() for l in ax.lines if l.get_label().endswith(')')])
+        allr = allr[np.isfinite(allr)]
+        ax.set_ylim(min(0.4, allr.min() / 1.15), max(1.3, allr.max() * 1.4))
         sl = max(mem)
         lr_ = np.array([p_ / w_ for w_, p_ in mem[sl].values() if w_ > 0 and p_ > 0])
-        ax.set_title(f'MEM: each head\'s median window p50 over its base window w, one point per head per MEM step; '
+        ax.set_title(f'MEM: median window p50 over base window w, geometric mean over the low, mid and high thirds of '
+                     f'every block\'s ladder; '
                      f'at {_fmt_step(sl)}: {np.sum(lr_ < 0.55)} of {lr_.size} heads within 10% of w/2, geometric mean '
                      f'p50/w {np.exp(np.log(lr_).mean()):.3f}', fontsize=8, loc='left', pad=2)
     if 'beta' in _other:
@@ -898,7 +899,7 @@ if 'other' in axes:
             if ks == ['beta']:          # beta = sigmoid(.): its natural range
                 a_.set_ylim(0, 1)
     if mem:                                         # the floor's points fill the bottom right
-        ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=6, markerscale=3)
+        ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=6)
     else:
         legend(ax, hs, 'lower right')
 
