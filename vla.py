@@ -8597,7 +8597,7 @@ def _mem_lines(step):
     Frobenius norm of the memory in the training state. Training only (the statistics come from its windows)."""
     if model.cd is None or model.cd[0].stats is None:
         return
-    dff, off = model.dff, 0
+    dff, off, fits = model.dff, 0, []
     for bi, b in enumerate(model.cd):
         nm = b.H * b.d * b.d
         Sv = None
@@ -8634,6 +8634,35 @@ def _mem_lines(step):
                   ' beta' + ''.join(f'{be[h]:5.2f}' for h in hs) +
                   (' S' + ''.join(f'{Sv[h]:8.2f}' for h in hs) if Sv is not None else '') +
                   (tail if hs[-1] == b.H - 1 else ''))
+        # floor: heads whose median window is within 10 % of the default gate's minimum w/2 (tau = w / 2 sigma(g));
+        # only that gate form has one (--cd_ceil, --cd_band and --cd_tau differ)
+        fl = (sum(1 for h in range(b.H) if p50[h] < 0.55 * w[h])
+              if not (b.ceil or b.band or b.tau is not None) else None)
+        fits.append(_pl_fit(w, p50) + (fl,))
+    # MEMFIT: do the effective windows still follow a power law over the heads (as the base ladder does)?
+    fl_on = all(f[3] is not None for f in fits)
+    _emit(f'MEMFIT step {step:10} p50 = c w^b, per block: b c rms' + (' floor' if fl_on else '') +
+          ''.join(f' | {f[0]:5.3f} {f[1]:5.3f} {f[2]:5.3f}' + (f' {f[3]:2}' if fl_on else '') for f in fits))
+
+
+def _pl_fit(w, t):
+    """The MEMFIT power law of one block: the heads' effective windows t (MEM p50) sorted, against their base
+    windows w sorted, fitted in log-log: ln t = ln c + b (ln w - mean ln w) + mean ln w. b the exponent (1: the
+    base ladder's shape, < 1: compressed, the long heads shortened more), c the ratio of the geometric means
+    (the shortening at the ladder's centre), rms the residual (ln units: 0.1 is ~10 %; small = still a power
+    law). nan when fewer than 3 usable heads or the base windows are all equal."""
+    pr = sorted((math.log(a), math.log(b)) for a, b in zip(sorted(w), sorted(t))
+                if a > 0 and b > 0 and math.isfinite(a) and math.isfinite(b))
+    n = len(pr)
+    if n < 3:
+        return (float('nan'),) * 3
+    mx, my = sum(x for x, _ in pr) / n, sum(y for _, y in pr) / n
+    sxx = sum((x - mx) ** 2 for x, _ in pr)
+    if sxx <= 1e-12:
+        return (float('nan'), math.exp(my - mx), float('nan'))
+    bb = sum((x - mx) * (y - my) for x, y in pr) / sxx
+    rms = math.sqrt(sum((y - my - bb * (x - mx)) ** 2 for x, y in pr) / n)
+    return (bb, math.exp(my - mx), rms)
 
 
 def _heldout_eval(step):
