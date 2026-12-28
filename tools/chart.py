@@ -886,7 +886,7 @@ if 'other' in axes:
             a_.plot(step, cols[k], '.', color=c, markersize=1, alpha=0.3)
             rx, ry = roll(step, cols[k], args.smooth)
             hs += a_.plot(rx, ry, '-', color=c, linewidth=1.0, alpha=0.8, label=k + sfx)
-    style(ax, 'p50 / w' if mem else 'tau')
+    style(ax, 'memory window / base' if mem else 'tau')
     if mem:
         _logticks(ax)                               # after style(), which sets a linear minor locator
     # a little room above, more below, so the lower-right legend sits under the data on every axis
