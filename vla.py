@@ -2562,7 +2562,7 @@ class ConvDeltaBlock(nn.Module):
         w = torch.logspace(math.log10(4), math.log10(4096), H) if H > 1 else torch.tensor([64.0])
         self.lam = nn.Parameter(-torch.log(w))
         self.scan_ckpt = True        # each scan chunk checkpointed (off under a block checkpoint)
-        self.stats = None            # training: [2, H], the last window's mean 1/tau and mean beta per head
+        self.stats = None            # training: [2, H], the last window's median log tau and mean beta per head
         self.mem_acc, self.mem_n = None, 0   # MEM lines: [3, H] sums since the last MEM line (see _proj)
         # --cd_band F: the window stays within [w/F, w F] and w is fixed
         self.band = float(band or 0)
@@ -2745,10 +2745,6 @@ class ConvDeltaBlock(nn.Module):
             loga = self._tau_ladder(loga)
         if self.training:            # for the STEP line's tau, beta and the MEM lines
             with torch.no_grad():
-                # per head, this call's mean forgetting rate 1/tau = -log a (uncapped: the STEP line's tau is
-                # 1 / its mean, the harmonic-mean window) and mean write strength
-                self.stats = torch.stack([-loga.detach().float().mean((0, 1)),
-                                          beta.detach().float().mean((0, 1))])
                 # MEM lines, uncapped and averaged over every training call since the last MEM line (weighted
                 # by its rows): the mean forgetting rate 1/tau = -log a (hm = 1 / its mean, the harmonic-mean
                 # window: no single gate can swamp it) and the median and 90th percentile of log tau (a sample)
@@ -2757,6 +2753,9 @@ class ConvDeltaBlock(nn.Module):
                 ql = torch.quantile(-torch.log(smp.clamp_min(1e-38)),
                                     torch.tensor([0.5, 0.9], device=r.device), dim=0)   # [2, H] log tau
                 acc = torch.cat([r.mean(0, keepdim=True), ql]) * loga.shape[0]
+                # per head, this call's median log tau (uncapped: the STEP line's tau is exp of its mean over
+                # heads and blocks, the geometric mean of the medians) and mean write strength
+                self.stats = torch.stack([ql[0], beta.detach().float().mean((0, 1))])
                 self.mem_acc = acc if self.mem_acc is None else self.mem_acc + acc
                 self.mem_n += loga.shape[0]
                 if getattr(args, 'cd_tau_cap', 0) or args.tau_ladder:   # the gate's own window, before any ceiling
@@ -11317,13 +11316,15 @@ try:
             if args.optimizer == 'sgd':
                 line += ' mom {:5.3f}'.format(_g0.get('momentum', 0.0))
             if model.cd is not None and model.cd[0].stats is not None:
-                # the memories: tau, the harmonic-mean window (ticks) over every head, block, token and grid
-                # position of the last training window, uncapped (1 / the mean of 1/tau = -log a; until
-                # 2026-12-27 the slowest head's geometric mean seen through a 65,536-tick ceiling); beta, the
-                # mean write strength
+                # the memories: tau, the geometric mean over every head and block of the head's median window
+                # (ticks) over the tokens and grid positions of the last training window, uncapped (every head
+                # counts the same in log tau; the median ignores the rare gate that keeps its memory ~forever).
+                # Until 2026-12-27 the slowest head's geometric mean seen through a 65,536-tick ceiling, then
+                # briefly the harmonic mean (bbab1ad: ruled by the shortest heads, flat). beta, the mean write
+                # strength
                 _st = torch.stack([b.stats for b in model.cd])
-                _hm = 1.0 / max(_st[:, 0].mean().item(), 1e-300)
-                line += ' tau {} beta {:6.4f}'.format(f'{_hm:8.1f}' if _hm < 1e7 else f'{_hm:8.2e}',   # plain: parsers
+                _gm = math.exp(min(_st[:, 0].mean().item(), 700.0))
+                line += ' tau {} beta {:6.4f}'.format(f'{_gm:8.1f}' if _gm < 1e7 else f'{_gm:8.2e}',   # plain: parsers
                                                      _st[:, 1].mean().item())
             else:
                 flat = (model.regs(model.dff) if model.K else model.dff).reshape(-1)
