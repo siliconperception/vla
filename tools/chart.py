@@ -39,12 +39,13 @@
 #              (left, log) and r net move / path length (right; dotted, with the 1/sqrt(K) jitter floor)
 #   babylm     eval accuracy %: EVALBL macro per BabyLM suite (blimp, supplement, ewok, entity; circles, ema solid,
 #              live dashed) and EVALSB acc per standard benchmark (hellaswag, arc, piqa, winogrande, mmlu; squares),
-#              with a dotted line at each task's chance (20, 25, 50); GENSCORE fluency % (rolling 15) on the right axis
+#              with a dotted line at each task's chance (20, 25, 50)
+#   fluency    GENSCORE fluency % (dots, rolling 15 solid; 100 = held-out text, dotted) and EVALG fluency % per corpus
 #   sharp      SHARP lam: the raw top Hessian eigenvalue of one training window's loss (the sharpness), and 2/lr
 #   reach      EVALX: the excess loss (nats, log axis) on spliced rows when the history older than c tokens is lost,
 #              one line per c range (c0 .. c256-511, short = warm, long = cool), tail64 dashed: how far back the
 #              model's memory reaches, and whether that reach grows with training
-# --view default draws restarts, loss, optimizer, other, babylm, sharp and reach; --view all draws every panel.
+# --view default draws restarts, loss, optimizer, other, babylm, fluency, sharp and reach; --view all draws every panel.
 # A dotted vertical line on every panel marks each restart (STARTUP) after a NaN: vla.py's '*** HALT: non-finite'
 # in log/exp.<run>.out (and the .out of each run a --load came from), then longrun.sh's resume from the last
 # checkpoint; data dependent, so the run recovers. --arg_restarts: also the restarts that changed a training
@@ -548,15 +549,16 @@ _have = dict(
     other=bool(_other),
     dw=bool(dw),
     babylm=bool(bl),
+    fluency=bool(gs.size) or any(a.size for a in eg.values()),
     sharp=bool(sh.size),
     reach=bool(xr),
 )
-_VIEW = dict(default=('restarts', 'loss', 'optimizer', 'other', 'babylm', 'sharp', 'reach'))
+_VIEW = dict(default=('restarts', 'loss', 'optimizer', 'other', 'babylm', 'fluency', 'sharp', 'reach'))
 panels = [p for p, h in _have.items() if h and (args.view == 'all' or p in _VIEW[args.view])]
 if not panels:
     raise SystemExit('nothing to draw')
 HEIGHT = dict(restarts=2.1, loss=3.6, distance=2.2, optimizer=2.2, state=2.0, generation=2.2, diag=2.0, data=1.8,
-              other=2.0, dw=2.6, babylm=3.0, sharp=2.4, reach=2.8)
+              other=2.0, dw=2.6, babylm=3.0, fluency=2.2, sharp=2.4, reach=2.8)
 
 plt.style.use('dark_background')
 fig = plt.figure(figsize=(15, 1.8 + sum(HEIGHT[p] for p in panels)))     # (0.6 in of it: the training-time axis)
@@ -900,19 +902,30 @@ if 'babylm' in axes:                            # EVALBL: macro accuracy per sui
     for x, y, t, c in ends:                         # bottom up: each label at least one line above the last
         ly = max(y, ly + gap)
         ax.text(x, ly, t, transform=tr, fontsize=7, color=c, va='center', clip_on=False)
-    if gs.size:                                     # GENSCORE fluency % on its own right axis (100 = held-out text)
-        t = twin(ax, '#ffb74d')
-        t.plot(gs[:, 0], gs[:, 2], '.', color='#ffb74d', markersize=1.5, alpha=0.3)
-        rx, ry = roll(gs[:, 0], gs[:, 2], 15)
-        hs += t.plot(rx, ry, '-', color='#ffb74d', linewidth=1.2, alpha=0.9, label='GENSCORE fluency % (15, right)')
-        t.axhline(100, color='#ffb74d', linestyle=':', linewidth=0.7, alpha=0.5)
-        ok = gs[:, 2][np.isfinite(gs[:, 2])]
-        if ok.size:
-            t.set_ylim(0, max(110, np.percentile(ok, 99) * 1.1))
-        t.set_ylabel('fluency %', fontsize=9)
     ax.legend(handles=hs, loc="upper left", fontsize=7, framealpha=0.3, ncol=min(6, len(hs)))  # headroom above keeps it off the points
     ax.set_title('EVAL accuracy %: BabyLM suites (EVALBL macro, circles) and standard benchmarks (EVALSB acc, '
                  f'squares); dotted: chance {", ".join(f"{x:g}" for x in cs)}', fontsize=8, loc='left', pad=2)
+
+if 'fluency' in axes:                           # GENSCORE (and EVALG) fluency %: 100 = held-out text
+    ax = axes['fluency']
+    hs, v = [], []
+    if gs.size:
+        ax.plot(gs[:, 0], gs[:, 2], '.', color='#ffb74d', markersize=2, alpha=0.35)
+        rx, ry = roll(gs[:, 0], gs[:, 2], 15)
+        hs += ax.plot(rx, ry, '-', color='#ffb74d', linewidth=1.2, alpha=0.9, label='GENSCORE fluency % (15)')
+        v.append(gs[:, 2])
+    for i, (k, a) in enumerate(sorted(eg.items())):
+        if a.size:
+            hs += ax.plot(a[:, 0], a[:, 2], 's-', color=EV_COLORS[i % 5], markersize=2.5,
+                          linewidth=0.8, label=f'EVALG {k} fluency %')
+            v.append(a[:, 2])
+    ax.axhline(100, color='#ffb74d', linestyle=':', linewidth=0.7, alpha=0.5)
+    ok = np.concatenate(v) if v else np.array([])
+    ok = ok[np.isfinite(ok)]
+    if ok.size:
+        ax.set_ylim(min(0, np.percentile(ok, 1)), max(110, np.percentile(ok, 99) * 1.1))
+    style(ax, 'fluency %', '#ffb74d')
+    legend(ax, hs)
 
 if 'sharp' in axes:                             # the raw probe: the sharpness lam
     ax = axes['sharp']
