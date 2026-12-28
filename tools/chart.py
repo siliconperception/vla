@@ -34,7 +34,13 @@
 #   generation GENSCORE min_p (left), GENSCORE / EVALG fluency % (right)
 #   eval diag  EVALW warm penalty (left), EVAL runaway % and GENSCORE rep1 % (right)
 #   data       ep_* passes (left), ex_* examples and steps/s from the wall clock (right)
-#   other      'tau': any STEP column not named above (tau, beta, win*, loss_<corpus>, ...), so nothing is dropped
+#   tau        MEM lines: every head's median effective window over its base window, p50 / w (log), at each MEM
+#              step, one point per head coloured by block (deep = warm); 1 = the base window, 0.5 = the default
+#              gate's floor w/2. Replaces 'other' in the default view when the log has MEM lines with p50
+#   ladder     MEM lines, the last MEM step plotted: each head's p50 against its base window w (log-log; x is w,
+#              not the step), coloured by block, the first MEM step plotted as grey rings (how far w and p50 moved),
+#              y = w and y = w/2 lines; the legend carries each block's MEMFIT b, c and floor count
+#   other      any STEP column not named above (tau, beta, win*, loss_<corpus>, ...), so nothing is dropped
 #   dw         DW lines: per weight group, u the mean update per optimizer step relative to the weights
 #              (left, log) and r net move / path length (right; dotted, with the 1/sqrt(K) jitter floor)
 #   babylm     eval accuracy %: EVALBL macro per BabyLM suite (blimp, supplement, ewok, entity; circles, ema solid,
@@ -45,7 +51,7 @@
 #   reach      EVALX: the excess loss (nats, log axis) on spliced rows when the history older than c tokens is lost,
 #              one line per c range (c0 .. c256-511, short = warm, long = cool), tail64 dashed: how far back the
 #              model's memory reaches, and whether that reach grows with training
-# --view default draws restarts, loss, optimizer, other, babylm, fluency, sharp and reach; --view all draws every panel.
+# --view default draws restarts, loss, optimizer, tau and ladder (other without MEM lines), babylm, fluency, sharp and reach; --view all draws every panel.
 # A dotted vertical line on every panel marks each restart (STARTUP) after a NaN: vla.py's '*** HALT: non-finite'
 # in log/exp.<run>.out (and the .out of each run a --load came from), then longrun.sh's resume from the last
 # checkpoint; data dependent, so the run recovers. --arg_restarts: also the restarts that changed a training
@@ -99,7 +105,7 @@ parser.add_argument('--arg_restarts', default=False, action='store_true',
 parser.add_argument('--constants', default=False, action='store_true',
                     help='draw STEP columns that are constant over the plotted range (default: not drawn, value in the header)')
 parser.add_argument('--view', default='default', choices=['default', 'all'],
-                    help='default: restarts, loss, grad/lr, tau (the other STEP columns), EVALBL and SHARP; all: every panel')
+                    help='default: restarts, loss, grad/lr, tau + ladder (MEM lines; else the other STEP columns), EVALBL, fluency, SHARP and EVALX; all: every panel')
 parser.add_argument('--save', default=None, help='write the chart to this file instead of showing it')
 parser.add_argument('--dpi', default=110, type=int, help='--save resolution')
 args = parser.parse_args()
@@ -145,6 +151,9 @@ eg_pat = re.compile(r'^EVALG\s+step\s+(\d+)\s+corpus\s+(\S+).*?\snats\s+' + _NUM
 st_pat = re.compile(r'^STARTUP\s+step\s+(\d+)')
 rx_pat = re.compile(r'^EVALX\s+step\s+(\d+)\s+corpus\s+(\S+).*?\|\s*mean\s+([-+]?[\d.]+)\s+tail64\s+([-+]?[\d.]+)\s*\|(.*?)(?:\||$)')
 rxc_pat = re.compile(r'\bc(\d+)(?:-(\d+))?\s+([-+]?[\d.]+)')
+mem_pat = re.compile(r'^MEM\s+step\s+(\d+)\s+block\s+(\d+)(?:\s+h\s*(\d+)-\s*\d+)?\s+w\s+(.*?)\s+hm\s+.*?'
+                     r'\s+p50\s+(.*?)\s+p90\s+')
+memfit_pat = re.compile(r'^MEMFIT\s+step\s+(\d+).*?per block: (b c rms(?: floor)?)\s*(\|.*)')
 halt_pat = re.compile(r'^\*\*\* HALT: non-finite \w+ at step (\d+)')
 
 
@@ -253,6 +262,8 @@ def parselog(fn):
     bl = {}                                     # (weights, suite) -> {step: macro %}; a resume repeats lines
     rx = {}                                     # corpus -> {step: (mean, tail64, [(c range, excess)])} (EVALX)
     chance, bench = {}, set()                   # suite -> chance %; the EVALSB benchmarks among the suites
+    mem = {}                                    # step -> {(block, head): (w, p50)} (MEM lines with p50)
+    memfit = {}                                 # step -> [(b, c, rms, floor or nan)] per block (MEMFIT)
     starts, argsets = [], []
     with open(fn, errors='replace') as f:
         for l in f:
@@ -313,6 +324,27 @@ def parselog(fn):
                 gs.append((float(m.group(1)), float(m.group(2)), float(m.group(3)), float(m.group(4)),
                            float(m.group(5)) if m.group(5) else np.nan))
                 continue
+            if l.startswith('MEM'):
+                m = mem_pat.match(l)
+                if m:
+                    ws = [_num(v) for v in m.group(4).split()]
+                    ps = [_num(v) for v in m.group(5).split()]
+                    h0, blk = int(m.group(3) or 0), int(m.group(2))
+                    e = mem.setdefault(float(m.group(1)), {})
+                    for j, (w_, p_) in enumerate(zip(ws, ps)):
+                        if w_ is not None and p_ is not None:
+                            e[(blk, h0 + j)] = (w_, p_)
+                    continue
+                m = memfit_pat.match(l)
+                if m:
+                    fl = 'floor' in m.group(2)
+                    out = []
+                    for g in m.group(3).split('|')[1:]:
+                        v = [_num(x) for x in g.split()]
+                        v = [np.nan if x is None else x for x in v]
+                        out.append(tuple(v[:3]) + ((v[3] if fl and len(v) > 3 else np.nan),))
+                    memfit[float(m.group(1))] = out
+                    continue
             m = dw_pat.match(l)
             if m:
                 g = {n: (float(u), float(r), float(e)) for n, u, r, e in dwg_pat.findall(' ' + m.group(3))}
@@ -387,7 +419,7 @@ def parselog(fn):
                 eg=eg, restarts=restarts, dw=dict(sorted(dw.items())),
                 sh=np.array([(k,) + v for k, v in sorted(sh.items())], dtype=float).reshape(-1, 8),
                 bl={k: np.array(sorted(v.items()), dtype=float).reshape(-1, 2) for k, v in bl.items()},
-                chance=chance, bench=bench, tv=tv, rx={k: dict(sorted(v.items())) for k, v in rx.items()}, tmode=_tmode(argsets[-1] if argsets else {}),
+                chance=chance, bench=bench, tv=tv, rx={k: dict(sorted(v.items())) for k, v in rx.items()}, mem=dict(sorted(mem.items())), memfit=memfit, tmode=_tmode(argsets[-1] if argsets else {}),
                 tokenizer=(argsets[-1].get('tokenizer', '') if argsets else '').strip("'"), mix=(argsets[-1].get('mix', '') if argsets else '').strip("'"))
 
 
@@ -510,6 +542,7 @@ bl = {k: v[_in(v[:, 0])] for k, v in d['bl'].items()}
 bl = {k: v for k, v in bl.items() if v.size}
 xr = {k: {s: r for s, r in v.items() if x0 <= s <= x1} for k, v in d['rx'].items()}   # EVALX (rx is roll's)
 xr = {k: v for k, v in xr.items() if v}
+mem = {s: v for s, v in d['mem'].items() if x0 <= s <= x1 and v}
 
 
 def roll(x, y, w):
@@ -546,6 +579,8 @@ _have = dict(
     generation=bool(gs.size) or any(a.size for a in eg.values()),
     diag=any(a.size for a in evw.values()) or _ev_main is not None,
     data=bool(_data_cols) or walls.size > 1,
+    tau=bool(mem),
+    ladder=bool(mem),
     other=bool(_other),
     dw=bool(dw),
     babylm=bool(bl),
@@ -553,19 +588,23 @@ _have = dict(
     sharp=bool(sh.size),
     reach=bool(xr),
 )
-_VIEW = dict(default=('restarts', 'loss', 'optimizer', 'other', 'babylm', 'fluency', 'sharp', 'reach'))
+_VIEW = dict(default=('restarts', 'loss', 'optimizer') + (('tau', 'ladder') if mem else ('other',))
+             + ('babylm', 'fluency', 'sharp', 'reach'))
 panels = [p for p, h in _have.items() if h and (args.view == 'all' or p in _VIEW[args.view])]
+if panels and panels[-1] == 'ladder':           # the step axes (and the time / token axes) belong to a step panel
+    panels[-2:] = panels[-1:] + panels[-2:-1] if len(panels) > 1 else panels[-1:]
 if not panels:
     raise SystemExit('nothing to draw')
 HEIGHT = dict(restarts=2.1, loss=3.6, distance=2.2, optimizer=2.2, state=2.0, generation=2.2, diag=2.0, data=1.8,
-              other=2.0, dw=2.6, babylm=3.0, fluency=2.2, sharp=2.4, reach=2.8)
+              other=2.0, tau=2.4, ladder=2.8, dw=2.6, babylm=3.0, fluency=2.2, sharp=2.4, reach=2.8)
 
 plt.style.use('dark_background')
 fig = plt.figure(figsize=(15, 1.8 + sum(HEIGHT[p] for p in panels)))     # (0.6 in of it: the training-time axis)
 gsp = fig.add_gridspec(len(panels), 1, height_ratios=[HEIGHT[p] for p in panels], hspace=0.08)
 axes = {}
+_x_base = next((p for p in panels if p != 'ladder'), None)     # ladder's x is the base window, not the step
 for i, p in enumerate(panels):
-    axes[p] = fig.add_subplot(gsp[i], sharex=axes[panels[0]] if i else None)
+    axes[p] = fig.add_subplot(gsp[i], sharex=None if p in ('ladder', _x_base) else axes[_x_base])
 
 
 def twin(ax, color, offset=0.0):
@@ -804,6 +843,79 @@ if 'data' in axes:
         pass
     legend(ax, hs, 'upper left')
 
+# MEM lines: p50 / w over the steps (tau) and the ladder at the last MEM step -----------------------
+_blocks = sorted({b for v in mem.values() for b, _ in v})
+_bcol = {b: plt.get_cmap('plasma')(0.12 + 0.76 * i / max(1, len(_blocks) - 1)) for i, b in enumerate(_blocks)}
+if 'tau' in axes:
+    ax = axes['tau']
+    ss = np.array(list(mem))
+    gap = float(np.median(np.diff(ss))) if ss.size > 1 else (x1 - x0) * 0.02
+    hs = []
+    for i, b in enumerate(_blocks):                 # a small step offset per block, so the blocks sit side by side
+        xs, ys = [], []
+        for s_, v in mem.items():
+            for (bb, h), (w_, p_) in v.items():
+                if bb == b and w_ > 0 and p_ > 0:
+                    xs.append(s_ + (i - (len(_blocks) - 1) / 2) * 0.09 * gap)
+                    ys.append(p_ / w_)
+        hs.append(ax.scatter(xs, ys, s=4, color=_bcol[b], alpha=0.7, linewidths=0, label=f'block {b}'))
+    hs += ax.plot([x0, x1], [1, 1], '-', color='w', linewidth=0.8, alpha=0.4, label='p50 = w')
+    hs += ax.plot([x0, x1], [0.5, 0.5], ':', color='w', linewidth=1.0, alpha=0.6, label='w/2 (default gate floor)')
+    ax.set_yscale('log')
+    _logticks(ax)
+    style(ax, 'p50 / w')
+    ax.grid(axis='y', which='major', color='w', linewidth=1, alpha=0.15)
+    allr = np.array([p_ / w_ for v in mem.values() for w_, p_ in v.values() if w_ > 0 and p_ > 0])
+    if allr.size:
+        lo, hi = np.percentile(allr, [0.2, 99.8])
+        ax.set_ylim(min(0.4, lo / 1.15), max(1.3, hi * 1.6))
+    sl = max(mem)
+    last_r = np.array([p_ / w_ for w_, p_ in mem[sl].values() if w_ > 0 and p_ > 0])
+    ax.set_title(f'MEM: each head\'s median window over its base window, one point per head per MEM step; at '
+                 f'{_fmt_step(sl)}: {np.sum(last_r < 0.55)} of {last_r.size} heads within 10% of w/2, geometric '
+                 f'mean p50/w {np.exp(np.log(last_r).mean()):.3f}', fontsize=8, loc='left', pad=2)
+    ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=4, markerscale=3)
+if 'ladder' in axes:
+    ax = axes['ladder']
+    ax._not_step = True
+    sf, sl = min(mem), max(mem)
+    hs = []
+    if sf != sl:
+        wv = np.array([(w_, p_) for w_, p_ in mem[sf].values() if w_ > 0 and p_ > 0])
+        hs.append(ax.scatter(wv[:, 0], wv[:, 1], s=22, facecolors='none', edgecolors='#9e9e9e', linewidths=0.7,
+                             alpha=0.7, label=f'at {_fmt_step(sf)}'))
+    fit = d['memfit'].get(sl)
+    for i, b in enumerate(_blocks):
+        wv = np.array([(w_, p_) for (bb, h), (w_, p_) in sorted(mem[sl].items()) if bb == b and w_ > 0 and p_ > 0])
+        if not wv.size:
+            continue
+        lab = f'block {b}'
+        if fit and i < len(fit):
+            fb, fc, fr, ff = fit[i]
+            lab += f': b {fb:.2f} c {fc:.2f}' + (f' floor {ff:.0f}' if np.isfinite(ff) else '')
+        hs += ax.plot(wv[:, 0], wv[:, 1], 'o-', color=_bcol[b], markersize=3.5, linewidth=0.6, alpha=0.85, label=lab)
+    allw = np.array([w_ for v in (mem[sf], mem[sl]) for w_, _ in v.values() if w_ > 0])
+    wl, wh = allw.min() / 1.6, allw.max() * 1.6
+    g = np.geomspace(wl, wh, 50)
+    hs += ax.plot(g, g, '-', color='w', linewidth=0.8, alpha=0.4, label='p50 = w')
+    hs += ax.plot(g, g / 2, ':', color='w', linewidth=1.0, alpha=0.6, label='w/2')
+    ax.set_xscale('log')
+    ax.set_yscale('log')
+    ax.set_xlim(wl, wh)
+    _logticks(ax)
+    ax.xaxis.set_major_locator(ticker.LogLocator(base=10, subs=(1.0, 2.0, 5.0)))
+    ax.xaxis.set_minor_locator(ticker.LogLocator(base=10, subs=(3.0, 4.0, 6.0, 7.0, 8.0, 9.0)))
+    ax.xaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f'{v:g}'))
+    ax.xaxis.set_minor_formatter(ticker.NullFormatter())
+    # the x labels inside the frame: the panels above and below sit close
+    ax.tick_params(axis='x', direction='in', pad=-11, labelsize=7, colors='#bdbdbd')
+    style(ax, 'p50 (ticks)')
+    ax.grid(axis='x', which='major', color='w', linewidth=0.5, alpha=0.12)
+    ax.set_title(f'MEM ladder at {_fmt_step(sl)}: each head\'s median window p50 against its base window w '
+                 f'(x = w, ticks, log; not the step); lines join a block\'s heads; grey rings: at {_fmt_step(sf)}',
+                 fontsize=8, loc='left', pad=2)
+    ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=2)
+
 # other STEP columns (the tau panel) -----------------------------------------------------------
 if 'other' in axes:
     ax = axes['other']
@@ -1004,7 +1116,7 @@ if 'reach' in axes:                             # EVALX: excess loss by the age 
 # restarts -----------------------------------------------------------------------------------
 for s, _ in restarts:
     for p, ax in axes.items():
-        if p != 'restarts':
+        if p not in ('restarts', 'ladder'):
             ax.axvline(s, color='#bdbdbd', linestyle=':', linewidth=0.8, alpha=0.6)
 if restarts and 'restarts' in axes:
     ax = axes['restarts']
@@ -1024,7 +1136,7 @@ if restarts and 'restarts' in axes:
 # x axis, title ------------------------------------------------------------------------------
 last = panels[-1]
 for p in panels:
-    if p != last:
+    if p != last and p != 'ladder':
         axes[p].tick_params(labelbottom=False)
 axes[last].set_xlabel('step')
 
@@ -1108,7 +1220,7 @@ if _tt is not None:
     _extra_bottom += 0.6
     fig.set_figheight(fig.get_figheight() + 0.6)
 axes[last].xaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: _fmt_step(v)))
-axes[panels[0]].set_xlim(x0, x1 + 0.01 * (x1 - x0))
+axes[_x_base].set_xlim(x0, x1 + 0.01 * (x1 - x0))
 
 name = os.path.basename(args.log)
 name = name[4:] if name.startswith('exp.') else name
@@ -1200,6 +1312,8 @@ def _yfrom(a_, x_from):
 
 _zoom = args.yfrom and x1 > args.yfrom * 1.1 and x0 < args.yfrom
 for a_ in fig.axes:          # --yfrom: every y axis covers the data from that step on (the end of the lr ramp)
+    if getattr(a_, '_not_step', False):
+        continue
     if _zoom and a_.get_visible() and a_.name == 'rectilinear' and a_.get_yscale() in ('linear', 'log'):
         _yfrom(a_, args.yfrom)
 

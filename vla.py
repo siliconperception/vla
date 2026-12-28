@@ -8627,7 +8627,7 @@ def _mem_lines(step):
         for h0 in range(0, b.H, G):
             hs = range(h0, min(b.H, h0 + G))
             grp = f' h{h0:2}-{hs[-1]:<2}' if b.H > G else ''
-            _emit(f'MEM step {step:10} block {bi:2}{grp} w' + ''.join(f'{w[h]:6.0f}' for h in hs) +   # fixed widths: columns align
+            _emit(f'MEM step {step:10} block {bi:2}{grp} w' + ''.join(f'{w[h]:6.1f}' if w[h] < 100 else f'{w[h]:6.0f}' for h in hs) +   # fixed widths: columns align; 1 decimal below 100 (p50 / w for the short heads)
                   ' hm' + ''.join(' ' + _kfmt(hm[h]) for h in hs) +
                   ' p50' + ''.join(' ' + _kfmt(p50[h]) for h in hs) +
                   ' p90' + ''.join(' ' + _kfmt(p90[h]) for h in hs) +
