@@ -2577,6 +2577,7 @@ class ConvDeltaBlock(nn.Module):
         self.scan_ckpt = True        # each scan chunk checkpointed (off under a block checkpoint)
         self.stats = None            # training: [2, H], the last window's median log tau and mean beta per head
         self.mem_acc, self.mem_n = None, 0   # MEM lines: [3, H] sums since the last MEM line (see _proj)
+        self.sat_acc = None          # SAT lines: [5, H] saturated fractions x rows since the last MEM line
         # --cd_band F: the window stays within [w/F, w F] and w is fixed
         self.band = float(band or 0)
         if self.band:
@@ -2775,6 +2776,15 @@ class ConvDeltaBlock(nn.Module):
                 self.stats = torch.stack([ql[0], beta.detach().float().mean((0, 1))])
                 self.mem_acc = acc if self.mem_acc is None else self.mem_acc + acc
                 self.mem_n += loga.shape[0]
+                # SAT lines: per head, the share of entries in a gate's flat tail, where sigmoid' = s (1 - s)
+                # < 0.01 (|g| > 4.6) and its gradient is gone: the forget gate high (tau at its floor w/2; e^z
+                # can still shorten it under --cd_gate_z) and low (tau ~ unbounded), the write gate high and low
+                # (none under --cd_beta), and a = exp(log a) underflowed to 0 in fp32 (log a < -87)
+                sat = torch.stack([(ga > _SAT_G).float().mean((0, 1)), (ga < -_SAT_G).float().mean((0, 1)),
+                                   (gb > _SAT_G).float().mean((0, 1)) if self.beta_c is None else torch.zeros_like(ga[0, 0]),
+                                   (gb < -_SAT_G).float().mean((0, 1)) if self.beta_c is None else torch.zeros_like(ga[0, 0]),
+                                   (loga.detach() < -87.0).float().mean((0, 1))]).float() * loga.shape[0]
+                self.sat_acc = sat if self.sat_acc is None else self.sat_acc + sat
                 if getattr(args, 'cd_tau_cap', 0) or args.tau_ladder:   # the gate's own window, before any ceiling
                     cap_ = 1.0 / args.cd_tau_cap if getattr(args, 'cd_tau_cap', 0) else 0.0   # (exact inverse)
                     tg = (-(loga.detach().float() + cap_)).clamp_min(1e-30).reciprocal()
@@ -8612,6 +8622,9 @@ def _kfmt(x):
     return f'{x:7.1f}'
 
 
+_SAT_G = 4.6                   # SAT lines: |g| beyond which sigmoid'(g) < 0.01 (sigmoid within 1 % of 0 or 1)
+
+
 def _mem_lines(step):
     """MEM, one line per ConvDelta block and group of heads, per head: w the base window (ticks); hm, p50 and p90
     the effective window tau = -1/log a (ticks), uncapped, over every token, grid position and training call
@@ -8635,9 +8648,11 @@ def _mem_lines(step):
             a = (b.mem_acc / max(1, b.mem_n)).double()
             hm = (1.0 / a[0].clamp_min(1e-300)).tolist()
             p50, p90 = a[1].exp().tolist(), a[2].exp().tolist()
-            b.mem_acc, b.mem_n = None, 0
+            sat = (b.sat_acc / max(1, b.mem_n)).double() * 100 if b.sat_acc is not None else None
+            b.mem_acc, b.mem_n, b.sat_acc = None, 0, None
         else:
             hm = p50 = p90 = [float('nan')] * b.H
+            sat = None
         tail = ''                                    # the block's penalties, on its last line
         if args.tau_l2 and getattr(b, 'tau_pen', None) is not None:
             tail += f' L2 {float(b.tau_pen):.2e}'
@@ -8658,6 +8673,11 @@ def _mem_lines(step):
                   ' beta' + ''.join(f'{be[h]:5.2f}' for h in hs) +
                   (' S' + ''.join(f'{Sv[h]:8.2f}' for h in hs) if Sv is not None else '') +
                   (tail if hs[-1] == b.H - 1 else ''))
+        if sat is not None:          # SAT: per kind, the mean over the heads / the worst head (its index), %
+            _emit(f'SAT step {step:10} block {bi:2} % of entries |g| > {_SAT_G} (mean/max head):' + ''.join(
+                f' {nm} {sat[j].mean().item():5.2f}/{sat[j].max().item():5.1f} h{int(sat[j].argmax()):<2}'
+                for j, nm in enumerate(('a_hi', 'a_lo', 'b_hi', 'b_lo'))) +
+                f' a=0 {sat[4].mean().item():5.2f}/{sat[4].max().item():5.1f}')
         # floor: heads whose median window is within 10 % of the default gate's minimum w/2 (tau = w / 2 sigma(g));
         # only that gate form has one (--cd_ceil, --cd_band and --cd_tau differ)
         fl = (sum(1 for h in range(b.H) if p50[h] < 0.55 * w[h])
