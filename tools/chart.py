@@ -79,10 +79,11 @@ parser.add_argument('--yfrom', default=1e6, type=float,
                          '0: the whole run, every linear axis from 0')
 parser.add_argument('--head', help='remove first head STEP lines from log', default=0, type=int)
 parser.add_argument('--outliers', default=False, action='store_true',
-                    help='plot every sample. By default the leading samples are dropped until '
-                         'the body of the run reaches at least half the height of the loss and '
-                         'grad panels, so the startup transient does not set their scale, and the SHARP '
-                         'panel is capped at --lam_max')
+                    help='plot every sample and show all of it: a global override. By default the leading samples '
+                         'are dropped until the body of the run reaches at least half the height of the loss and '
+                         'grad panels, so the startup transient does not set their scale, the SHARP panel is capped '
+                         'at --lam_max, spiky panels are capped, and --yfrom zooms every axis; with --outliers every '
+                         'y axis on every panel widens to its full data range (never narrower than its default)')
 parser.add_argument('--lam_max', default=20.0, type=float,
                     help='the SHARP panel\'s y-axis top (lam), so probe spikes do not set its scale; --outliers shows all')
 parser.add_argument('--sigma', default=0.0, type=float,
@@ -1262,7 +1263,7 @@ def _yfrom(a_, x_from):
     a_.set_ylim(*((10 ** nlo, 10 ** nhi) if lg else (nlo, nhi)))
 
 
-_zoom = args.yfrom and x1 > args.yfrom * 1.1 and x0 < args.yfrom
+_zoom = args.yfrom and x1 > args.yfrom * 1.1 and x0 < args.yfrom and not args.outliers
 for a_ in fig.axes:          # --yfrom: every y axis covers the data from that step on (the end of the lr ramp)
     if _zoom and a_.get_visible() and a_.name == 'rectilinear' and a_.get_yscale() in ('linear', 'log'):
         _yfrom(a_, args.yfrom)
@@ -1278,6 +1279,34 @@ for a_ in fig.axes:                                 # every linear y axis starts
         a_.set_ylim(0.0, hi)
     elif hi > 0 and dmin < 0 <= lo:
         a_.set_ylim(dmin, hi)
+
+
+
+def _show_all(a_):
+    """--outliers: widen an axis's y limits (never narrow them) until every sample drawn in its x range is inside,
+    with a 3% margin (in log10 on a log axis): overrides every panel's caps (SHARP's --lam_max, ylim_top, the
+    percentile clips) and --yfrom's zoom."""
+    lg = a_.get_yscale() == 'log'
+    xa, xb = sorted(a_.get_xlim())
+    ys = []
+    for x, y, _ in _xy(a_):
+        ok = np.isfinite(x) & np.isfinite(y) & (x >= xa) & (x <= xb) & ((y > 0) if lg else True)
+        ys.append(y[ok])
+    v = np.concatenate(ys or [np.zeros(0)])
+    if not v.size:
+        return
+    f, g = (np.log10, lambda t: 10 ** t) if lg else (lambda t: t, lambda t: t)
+    lo, hi = (float(f(t)) for t in a_.get_ylim())
+    d0, d1 = float(f(v.min())), float(f(v.max()))
+    m = 0.03 * max(d1 - d0, 1e-9)
+    if d0 < lo or d1 > hi:
+        a_.set_ylim(g(min(lo, d0 - m)), g(max(hi, d1 + m)))
+
+
+if args.outliers:                                   # the full range of every panel, last (after the 0 anchoring)
+    for a_ in fig.axes:
+        if a_.get_visible() and a_.name == 'rectilinear' and a_.get_yscale() in ('linear', 'log'):
+            _show_all(a_)
 
 if args.save:
     fig.savefig(args.save, dpi=args.dpi, facecolor=fig.get_facecolor())
