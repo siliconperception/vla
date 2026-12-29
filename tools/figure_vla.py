@@ -1,6 +1,6 @@
 """Draw docs/figures/vla_<model>.svg: one clock tick of a VLA model, 16:9 (1920 x 1080).
 
-usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760|v761|v765|v778|v791|v802|v803] [--out OUT]
+usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760|v761|v765|v778|v791|v802|v803|v813] [--out OUT]
 
 v498: recurrent CNN + two order-2 Legendre memories (4096, 64 ticks) + copy + recall attention, never
 reset. v499: no registers, the recall attention's ring is the whole state, reset at each example.
@@ -72,12 +72,17 @@ v802: v791 continued from its step 31,552,208 with each block's head windows pul
 1 ... 8,192 ticks (--tau_ladder 0.01 --tau_ladder_range 1:8192) and a smooth ceiling of 65,536 ticks on every
 window (--cd_tau_cap 65536: log a - 1/65536).
 v803: v802 continued from its step 35,675,344 with the memory's ceiling removed (--cd_tau_cap 0), kept only in
-the ladder's view of the windows (--tau_ladder_cap 65536)."""
+the ladder's view of the windows (--tau_ladder_cap 65536).
+v813: v791's blocks on a 7x7 grid, 7 blocks of 7 convs, 16 heads of 24 per position, base windows fixed on a
+log-spaced ladder 1 ... 8,192 ticks per block (--cd_windows 1:8192 --cd_fixed_windows), and the forget gate a plain
+sigmoid (--cd_gate_sig: alpha = sigmoid(g + c_w), c_w = logit(exp(-1/w))); pane A shrunk to fit, and a third pane
+(C, 1920 x 3240 in all) drawing the gate: its dataflow next to the write gate, the old gate, alpha and tau against g,
+and the windows measured per block at step 350K against v810."""
 import argparse
 import re
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760', 'v761', 'v765', 'v778', 'v791', 'v802', 'v803'))
+ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760', 'v761', 'v765', 'v778', 'v791', 'v802', 'v803', 'v813'))
 ap.add_argument('--out', default=None)
 a = ap.parse_args()
 NAME = a.model                            # the title and file name
@@ -85,6 +90,9 @@ if a.model == 'v541':
     a.model = 'v540'                      # same model as v540
 if a.model in ('v594', 'v597'):
     a.model = 'v592'                      # same model as v592
+V813 = a.model == 'v813'                  # v791's model on 7x7, 7 blocks x 7 convs, 16 heads, a fixed window ladder, the sigmoid forget gate
+if V813:
+    a.model = 'v791'
 V803 = a.model == 'v803'                  # v802 with the memory's ceiling removed (the ladder keeps its own)
 if V803:
     a.model = 'v802'
@@ -659,7 +667,7 @@ def draw_v536():
         NC = 9 if V765 else 7
     NB = (4 if V765 else 5) if V761 else 7 if DF or R9 or V2 else 3 if NT else 6   # --convdelta: blocks
     if V791:
-        NB, NC = 4, 9
+        NB, NC = (7, 7) if V813 else (4, 9)
     CC = 256 if DF or R9 or V2 else 384   # --c_context
     text(30, 38, f'VLA {NAME} — one clock tick (40 ms): a ConvDelta language model, {NB} blocks of per-tick convs, '
          'each followed by a gated delta-rule memory per grid position' if R9 else
@@ -1343,7 +1351,7 @@ def draw_v536():
         out[:] = [o.replace('81×12×24×24', '81×21×24×24').replace('H 12 heads', 'H 21 heads')
                   .replace('H = 12 heads', 'H = 21 heads').replace('per position: 12 heads × 24', 'per position: 21 heads × 24')
                   .replace('81 × 12 × 24×24 = 559,872', '81 × 21 × 24×24 = 979,776')
-                  .replace('81 × 12 small', '81 × 21 small').replace('all 7 have this structure', 'all 4 have this structure')
+                  .replace('81 × 12 small', '81 × 21 small').replace('all 7 have this structure', 'all 7 have this structure' if V813 else 'all 4 have this structure')
                   .replace('23.52M trainable', '23.91M trainable')
                   .replace('SGD, lr ramped to 0.2 then held', 'SGD, lr ramped 0 → 1.0 over 1M steps, then held')
                   .replace('starting log-spaced over the heads: 1 … 64 ticks, pulled toward a power-law spread',
@@ -1356,7 +1364,227 @@ def draw_v536():
                   .replace('decay exp(−2 exp(λ) σ(·))', 'decay exp(−2 exp(λ) σ(·))' if V803 else
                            'decay exp(−2 exp(λ) σ(·) − 2⁻¹⁶)')
                   for o in out]
+    if V813:                              # 7x7, 7 blocks x 7 convs, 16 heads, fixed ladder, sigmoid forget gate; pane C
+        v813_patch()
     open(a.out or f'docs/figures/vla_{NAME}.svg', 'w').write('\n'.join(out))
+
+
+def v813_patch():
+    """v813: v791's text patched to 7x7 / 7 x 7 convs / 16 heads / fixed ladder / sigmoid forget gate, and pane C
+    (the gate in detail) appended below panes A and B: 1920 x 3240."""
+    import math
+    rep = [('9×9', '7×7'), ('81×21×24×24', '49×16×24×24'), ('H 21 heads', 'H 16 heads'),
+           ('H = 21 heads', 'H = 16 heads'), ('per position: 21 heads × 24', 'per position: 16 heads × 24'),
+           ('81 × 21 × 24×24 = 979,776', '49 × 16 × 24×24 = 451,584'), ('81 × 21 small', '49 × 16 small'),
+           ('each of the 81 positions', 'each of the 49 positions'),
+           ('23.91M trainable · fixed state 5,388,768 values', '32.56M trainable · fixed state 4,346,496 values'),
+           ('base windows exp(−λ), learned, all starting at 1 tick, free (no penalty)',
+            'base windows w fixed per head: a log-spaced ladder 1 … 8,192 ticks over each block\'s 16 heads'),
+           ('decay exp(−2 exp(λ) σ(·))', 'keep a = σ(g + c_w) · pane C'),
+           ('gates: β = σ(·), α = exp(−2 exp(λ) σ(·)), λ per head',
+            'gates: β = σ(g_β); keep α = σ(g_α + c_w), c_w = logit(e^(−1/w)), w fixed per head'),
+           ('trained 256 ticks at a time', 'trained 256 ticks at a time, 16 rows')]
+    for i, o in enumerate(out):
+        for x, y in rep:
+            o = o.replace(x, y)
+        out[i] = o
+    out[0] = out[0].replace('height="2160" viewBox="0 0 1920 2160"', 'height="3240" viewBox="0 0 1920 3240"')
+    out[2] = out[2].replace('height="2160"', 'height="3240"')
+    assert out[-1] == '</svg>'
+    out.pop()
+    sep = out.index('<line x1="0" y1="1080" x2="1920" y2="1080" stroke="#9e9e9e" stroke-width="2"/>')
+    out.insert(sep, '</g>')               # pane A: 7 blocks are wider than the canvas; shrink it (not its title lines)
+    out.insert(5, '<g transform="translate(30,96) scale(0.86) translate(-30,-96)">')
+    # ── pane C: the forget gate ──────────────────────────────────────────────
+    out.append('<line x1="0" y1="2160" x2="1920" y2="2160" stroke="#9e9e9e" stroke-width="2"/>')
+    out.append('<g transform="translate(0,2160)">')
+    text(30, 46, 'C · the forget gate (--cd_gate_sig): the keep fraction α as a plain sigmoid, the same shape as the write gate β',
+         22, anchor='start', weight='bold')
+    text(30, 70, 'per tick, per grid position, per head: S ← α · S (I − β k kᵀ) + β v kᵀ · α = the share of the memory kept '
+         'this tick, β = how strongly this tick is written · the memory window τ = −1 / ln α ticks (what is left after τ ticks: 1/e)',
+         13, anchor='start', fill='#424242')
+    gcol, wcols = COL['gate'], ('#0288d1', '#f9a825', '#c2185b')
+    # dataflow, one head at one position
+    Y1, Y2 = 230, 330
+    text(40, Y1 - 30, 'u', 14, weight='bold', anchor='start')
+    text(40, Y1 - 14, "256×7×7 (the block's", 10, anchor='start', fill=COL['soft'])
+    text(40, Y1 - 2, 'convs, after the skip)', 10, anchor='start', fill=COL['soft'])
+    line([(40, Y1 + 20), (100, Y1 + 20)], arrow=False)
+    dot(100, Y1 + 20)
+    line([(100, Y1 + 20), (100, Y2 + 20), (140, Y2 + 20)])
+    line([(100, Y1 + 20), (140, Y1 + 20)])
+    box(140, Y1 - 6, 150, 52, gcol, ['1×1 conv 256 → 16', 'g_α: one per head'], size=11)
+    line([(290, Y1 + 20), (382, Y1 + 20)])
+    text(336, Y1 + 12, 'g_α', 11, fill=COL['soft'])
+    out.append(f'<circle cx="392" cy="{Y1 + 20}" r="10" fill="#ffffff" stroke="{COL["ink"]}" stroke-width="1.2"/>')
+    text(392, Y1 + 25, '+', 13, weight='bold')
+    box(312, Y1 - 112, 160, 58, COL['frozen'], ['c_w = logit(e^(−1/w))', 'fixed per head, no weights'], size=11)
+    text(392, Y1 - 124, 'w: base window of the head (ladder 1 … 8,192)', 10, fill=COL['soft'])
+    line([(392, Y1 - 54), (392, Y1 + 8)])
+    line([(402, Y1 + 20), (470, Y1 + 20)])
+    box(470, Y1 - 6, 110, 52, gcol, ['σ', 'sigmoid'], size=13)
+    line([(580, Y1 + 20), (660, Y1 + 20)])
+    text(620, Y1 + 12, 'α ∈ (0, 1)', 11, fill=COL['soft'])
+    box(140, Y2 - 6, 150, 52, gcol, ['1×1 conv 256 → 16', 'g_β: one per head'], size=11)
+    line([(290, Y2 + 20), (470, Y2 + 20)])
+    text(380, Y2 + 12, 'g_β', 11, fill=COL['soft'])
+    box(470, Y2 - 6, 110, 52, gcol, ['σ', 'sigmoid'], size=13)
+    line([(580, Y2 + 20), (660, Y2 + 20)])
+    text(620, Y2 + 12, 'β ∈ (0, 1)', 11, fill=COL['soft'])
+    box(660, Y1 - 30, 250, Y2 - Y1 + 100, COL['lmu'], ['gated delta rule', 'S ← α · S (I − β k kᵀ) + β v kᵀ', '',
+                                                       'α: keep (forget the rest)', 'β: write strength'], size=12)
+    text(140, Y2 + 82, 'the two gates now have one form: a 1×1 conv, then a sigmoid. c_w only slides the forget gate\'s curve so that',
+         11.5, anchor='start', fill='#424242')
+    text(140, Y2 + 100, 'g_α = 0 puts the head exactly at its base window w (α = e^(−1/w), τ = w), the same starting point as before.',
+         11.5, anchor='start', fill='#424242')
+    # the old gate, for comparison
+    OY = Y2 + 124
+    out.append(f'<rect x="30" y="{OY}" width="900" height="130" rx="6" fill="#fafafa" stroke="#9e9e9e" '
+               'stroke-width="1.2" stroke-dasharray="5,3"/>')
+    text(46, OY + 24, 'before (the default gate, v804 … v812):  ln α = −(2/w) · σ(g_α)  →  τ = w / (2 σ(g_α))', 13,
+         anchor='start', weight='bold', fill='#616161')
+    for i, s_ in enumerate((
+            '• the window can grow without limit (σ → 0) but can never get shorter than w/2 (σ → 1): a floor.',
+            '• at the floor σ is flat, so the gate gets no gradient: in v811 at 4.85M, 35 of 112 heads sat there on nearly every tick.',
+            '• --cd_gate_z (v812) multiplied in e^z to lift the floor; --cd_gate_sig replaces the formula: no floor, no ceiling,',
+            '  τ from a fraction of a tick (α → 0, forget all) to unbounded (α → 1, keep all), and for long windows τ ≈ w · e^(g_α).')):
+        text(46, OY + 48 + 19 * i, s_, 12, anchor='start', fill='#616161')
+
+    def plot_frame(x, y, w, h, title, xl, yl, xt, yt):
+        out.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="#ffffff" stroke="{COL["ink"]}" stroke-width="1"/>')
+        text(x + w / 2, y - 12, title, 13, weight='bold')
+        text(x + w / 2, y + h + 38, xl, 11.5, fill='#424242')
+        text(x - 48, y + h / 2, yl, 11.5, fill='#424242', rotate=-90)
+        for v, px, lab in xt:
+            out.append(f'<line x1="{px}" y1="{y + h}" x2="{px}" y2="{y + h + 5}" stroke="{COL["ink"]}"/>')
+            text(px, y + h + 19, lab, 10.5)
+        for v, py, lab in yt:
+            out.append(f'<line x1="{x}" y1="{py}" x2="{x + w}" y2="{py}" stroke="#eeeeee"/>')
+            out.append(f'<line x1="{x - 5}" y1="{py}" x2="{x}" y2="{py}" stroke="{COL["ink"]}"/>')
+            text(x - 8, py + 4, lab, 10.5, anchor='end')
+
+    def poly(pts, color, width=2.2, dash=None):
+        d = ' '.join(f'{"M" if i == 0 else "L"} {px:.1f},{py:.1f}' for i, (px, py) in enumerate(pts))
+        st = f' stroke-dasharray="{dash}"' if dash else ''
+        out.append(f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{width}"{st}/>')
+
+    sig = lambda z: 1 / (1 + math.exp(-z))
+    cw = lambda w: math.log(math.exp(-1 / w) / -math.expm1(-1 / w))
+    WS = (1, 64, 8192)
+    # plot 1: the keep fraction vs g, next to beta
+    PX, PY, PW, PH = 1030, 130, 620, 380
+    G0, G1 = -14, 6
+    gx = lambda g: PX + (g - G0) / (G1 - G0) * PW
+    ay = lambda v: PY + PH - v * PH
+    plot_frame(PX, PY, PW, PH, 'the gates\' outputs: one S-curve, the forget gate\'s slid left by c_w per head',
+               'gate input g (the 1×1 conv\'s output for that head)', 'gate output, 0 … 1',
+               [(g, gx(g), f'{g:+d}' if g else '0') for g in range(G0, G1 + 1, 2)],
+               [(v, ay(v), f'{v:.2g}') for v in (0, .25, .5, .75, 1)])
+    out.append(f'<line x1="{gx(0)}" y1="{PY}" x2="{gx(0)}" y2="{PY + PH}" stroke="#9e9e9e" stroke-dasharray="3,3"/>')
+    N = 240
+    gs = [G0 + (G1 - G0) * i / N for i in range(N + 1)]
+    poly([(gx(g), ay(sig(g))) for g in gs], gcol, 2.6, '7,4')
+    for w, c in zip(WS, wcols):
+        poly([(gx(g), ay(sig(g + cw(w)))) for g in gs], c)
+        out.append(f'<circle cx="{gx(0)}" cy="{ay(math.exp(-1 / w))}" r="4.5" fill="{c}" stroke="{COL["ink"]}"/>')
+    lx, ly = PX + PW + 18, PY + 10
+    text(lx, ly, 'α = σ(g_α + c_w):', 12, anchor='start', weight='bold')
+    for i, (w, c) in enumerate(zip(WS[::-1], wcols[::-1])):
+        y_ = ly + 26 + 42 * i
+        poly([(lx, y_), (lx + 30, y_)], c)
+        text(lx + 38, y_ + 4, f'w = {w:,} tick{"s" if w > 1 else ""}', 11.5, anchor='start')
+        text(lx + 38, y_ + 20, f'c_w = {cw(w):+.2f}', 10.5, anchor='start', fill=COL['soft'])
+    y_ = ly + 26 + 42 * 3 + 6
+    poly([(lx, y_), (lx + 30, y_)], gcol, 2.6, '7,4')
+    text(lx + 38, y_ + 4, 'β = σ(g_β)', 11.5, anchor='start')
+    text(lx + 38, y_ + 20, 'write strength, no shift', 10.5, anchor='start', fill=COL['soft'])
+    for i, s_ in enumerate(('dots: g = 0, each head at', 'its base window,', 'α = e^(−1/w), τ = w', '',
+                            'positive g: keep more,', 'longer window;', 'negative g: forget faster.')):
+        text(lx, y_ + 56 + 17 * i, s_, 10.5, anchor='start', fill='#424242')
+    # plot 2: the memory window vs g, new and old
+    QX, QY, QW, QH = 110, 640, 760, 360
+    T0, T1 = -1, 6                        # log10 tau
+    H0, H1 = -10, 10
+    hx = lambda g: QX + (g - H0) / (H1 - H0) * QW
+    ty = lambda t: QY + QH - (math.log10(t) - T0) / (T1 - T0) * QH
+    plot_frame(QX, QY, QW, QH, 'the memory window τ: new (solid) vs before (dashed)',
+               'gate input g_α', 'τ, ticks (log)',
+               [(g, hx(g), f'{g:+d}' if g else '0') for g in range(H0, H1 + 1, 2)],
+               [(t, ty(10 ** t), {-1: '0.1', 0: '1', 1: '10', 2: '100', 3: '1K', 4: '10K', 5: '100K', 6: '1M'}[t])
+                for t in range(T0, T1 + 1)])
+    clip = lambda pts: [(px, min(max(py, QY), QY + QH)) for px, py in pts]
+    hs = [H0 + (H1 - H0) * i / N for i in range(N + 1)]
+    for w, c in zip(WS, wcols):
+        new = [(hx(g), ty(-1 / math.log(sig(g + cw(w))))) for g in hs]
+        old = [(hx(g), ty(w / (2 * sig(g)))) for g in hs]
+        poly(clip(new), c)
+        poly(clip(old), c, 1.8, '6,4')
+        out.append(f'<line x1="{QX}" y1="{ty(w / 2)}" x2="{QX + QW}" y2="{ty(w / 2)}" stroke="{c}" stroke-width="0.8" '
+                   'stroke-dasharray="1,3"/>')
+        text(QX + QW - 6, ty(w / 2) + 14, f'old floor w/2 = {w / 2:g}' if w < 8192 else 'old floor w/2 = 4,096', 10, anchor='end', fill=c)
+    yS = ty(65536)
+    out.append(f'<line x1="{QX}" y1="{yS}" x2="{QX + QW}" y2="{yS}" stroke="#757575" stroke-width="1" stroke-dasharray="8,3"/>')
+    text(QX + 8, yS - 5, 'SAT a_hi: τ > 65,536', 10.5, anchor='start', fill='#616161')
+    yL = ty(-1 / math.log(0.01))
+    out.append(f'<line x1="{QX}" y1="{yL}" x2="{QX + QW}" y2="{yL}" stroke="#757575" stroke-width="1" stroke-dasharray="8,3"/>')
+    text(QX + 8, yL - 5, 'SAT a_lo: α < 0.01 (τ < 0.22)', 10.5, anchor='start', fill='#616161')
+    text(QX + QW / 2, QY + QH + 58, 'new: g_α > 0 lengthens, < 0 shortens, without limit either way. before: the window only lengthened past w/2.',
+         11, fill='#424242')
+    # plot 3: measured, step 350K
+    RX, RY, RW, RH = 1010, 640, 500, 360
+    M813 = (1.022, 1.021, 0.986, 0.925, 0.726, 0.532, 0.281)
+    m813 = (1.0, 0.959, 0.72, 0.661, 0.317, 0.099, 0.024)
+    n813 = (0, 0, 0, 0, 5, 7, 10)
+    M810 = (1.006, 1.007, 1.004, 0.993, 0.951, 0.89, 0.791)
+    m810 = (0.9, 0.9, 0.95, 0.893, 0.775, 0.65, 0.567)
+    L0, L1 = -2, 0.5
+    by = lambda v: RY + RH - (math.log10(v) - L0) / (L1 - L0) * RH
+    bx = lambda b: RX + (b + 0.5) / 7 * RW
+    plot_frame(RX, RY, RW, RH, 'measured at step 350K: median window / base, per block',
+               'block (1 = nearest the input)', 'median τ / w (log)',
+               [(b, bx(b), str(b + 1)) for b in range(7)],
+               [(v, by(v), f'{v:g}') for v in (0.01, 0.03, 0.1, 0.3, 0.5, 1, 3)])
+    out.append(f'<line x1="{RX}" y1="{by(0.5)}" x2="{RX + RW}" y2="{by(0.5)}" stroke="#616161" stroke-width="1.2" stroke-dasharray="6,3"/>')
+    text(RX + 6, by(0.5) + 14, 'old floor (w/2)', 10.5, anchor='start', fill='#616161')
+    for b in range(7):
+        for dx, M, m, c in ((-9, M810, m810, '#9e9e9e'), (9, M813, m813, gcol)):
+            x_ = bx(b) + dx
+            out.append(f'<line x1="{x_}" y1="{by(M[b])}" x2="{x_}" y2="{by(m[b])}" stroke="{c}" stroke-width="2"/>')
+            out.append(f'<line x1="{x_ - 5}" y1="{by(m[b])}" x2="{x_ + 5}" y2="{by(m[b])}" stroke="{c}" stroke-width="2"/>')
+            out.append(f'<circle cx="{x_}" cy="{by(M[b])}" r="5" fill="{c}" stroke="{COL["ink"]}"/>')
+        if n813[b]:
+            text(bx(b) + 9, by(m813[b]) + 17, f'{n813[b]}/16', 10, fill=COL['ink'])
+    for i, (c, s_) in enumerate((('#9e9e9e', 'v810 (old gate)'), (gcol, 'v813 (sigmoid gate)'))):
+        out.append(f'<circle cx="{RX + 20}" cy="{RY + RH - 44 + 18 * i}" r="5" fill="{c}" stroke="{COL["ink"]}"/>')
+        text(RX + 32, RY + RH - 40 + 18 * i, s_, 11, anchor='start')
+    text(RX + RW / 2, RY + RH + 58, 'dot: geometric mean over the 16 heads · whisker: the shortest head · n/16: heads below w/2',
+         10.5, fill='#424242')
+    # notes
+    NX, NY = 1560, 620
+    out.append(f'<rect x="{NX}" y="{NY}" width="330" height="420" rx="6" fill="#fafafa" stroke="#9e9e9e" stroke-width="1.2"/>')
+    text(NX + 16, NY + 28, 'reading it', 14, anchor='start', weight='bold')
+    for i, s_ in enumerate((
+            'Each head has a fixed base window w;',
+            'the ladder 1 … 8,192 ticks spreads a',
+            'block\'s 16 heads over short and long',
+            'memory. The gate, per tick and per',
+            'position, moves the window away from',
+            'w: longer to hold on, shorter to clear.',
+            '',
+            'By 350K the deep blocks (5–7) have',
+            'pushed 22 of their 48 heads below w/2,',
+            'the shortest to 0.02 w: windows the old',
+            'gate could not reach. Blocks 1–2 stay at',
+            'their bases.',
+            '',
+            'SAT line (log): the share of ticks a gate',
+            'is pinned in its flat tail, where it',
+            'stops learning. At 350K: forget gate',
+            '≤ 0.6% (every block); write gate β',
+            'saturates open in block 7 (14%).')):
+        text(NX + 16, NY + 54 + 19.5 * i, s_, 12, anchor='start', fill='#424242')
+    out.append('</g>')
+    out.append('</svg>')
 
 
 if a.model in ('v531', 'v533'):
