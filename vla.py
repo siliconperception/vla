@@ -615,6 +615,15 @@ parser.add_argument('--cd_gate_z', default=False, action=argparse.BooleanOptiona
                          'that want shorter sit there with sigmoid(g) ~ 1 and no gradient (v811: 35 of 112 heads); with '
                          'e^z the window w e^-z / (2 sigmoid(g)) reaches any length, smoothly (nothing clipped). Not with '
                          '--cd_ceil, --cd_band or --cd_tau. Restored by --load; can be given to a trained model')
+parser.add_argument('--cd_gate_sig', default=False, action=argparse.BooleanOptionalAction,
+                    help='--convdelta: the forget gate as a plain sigmoid, like the write gate: a = sigmoid(g + c_h), '
+                         'log a = logsigmoid(g + c_h), the keep fraction anywhere in (0, 1): no floor, no ceiling. c_h = '
+                         'logit(exp(-1/w_h)) puts head h at its base window w_h (the --cd_windows ladder) when g = 0, as '
+                         'the default gate does; far from 0 each step of g scales the window by e (tau ~ w e^g for long '
+                         'windows), so long heads keep a full gradient in log tau. Replaces the default gate (log a = '
+                         '-(1/w) 2 sigmoid(g), at least w/2); combines with --cd_fixed_windows (w then only places the '
+                         'ladder; the gate bias moves each head). Not with --cd_ceil, --cd_band, --cd_tau or '
+                         '--cd_gate_z. A new model (restored by --load)')
 parser.add_argument('--cd_tau_cap', default=0.0, type=float, metavar='C',
                     help='--convdelta: a smooth ceiling on every decay window: log a - 1/C, so tau = 1/(1/tau_gate '
                          '+ 1/C) < C ticks (affine in log a: the gate\'s gradient unchanged, nothing clipped). Under the '
@@ -1560,7 +1569,7 @@ _ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer'
               'cd_convs', 'cd_fw', 'cd_fw_kernel', 'cd_fw_dk', 'cd_neg', 'cd_band', 'cd_gamma', 'cd_stem', 'cd_delta_first', 'grid_conv1d', 'cd_recur',
               'cd_no_res', 'cd_no_cat', 'cd_no_gp', 'cd_mem_res', 'cd_mix_out', 'cd_mix_ch', 'cd_no_bn', 'cd_tau', 'cd_beta',
               'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil', 'cd_act', 'cd_tau_cap', 'dec_pool', 'cd_vec',
-              'cd_fixed_windows', 'cd_gate_z')
+              'cd_fixed_windows', 'cd_gate_z', 'cd_gate_sig')
 # architecture switches that can be loaded onto a trained model: when given on the command line,
 # the given value wins over the checkpoint's
 _ARCH_SWITCHES = ('word_vocab', 'cd_neg', 'cd_band', 'cd_gamma', 'cd_taps', 'grid_hist', 'grid_spiral', 'convdelta', 'cd_tau',
@@ -2482,7 +2491,7 @@ class ConvDeltaBlock(nn.Module):
     def __init__(self, C, H, d, taps, S, bn_momentum=0.1, n_convs=2, fw=0, fw_chunk=2, fw_kernel=0, fw_dk=64,
                  neg=False, band=0.0, gamma=False, delta_first=False, recur=False, no_res=False,
                  mem_res=False, mix_out=False, mix_ch=0, no_bn=False, tau=None, qkv_conv=None, ceil=False, act='relu',
-                 beta=None, gate_z=False):
+                 beta=None, gate_z=False, gate_sig=False):
         super().__init__()
         self.res = not no_res                  # --cd_no_res: no residual adds around the convs ...
         self.mem_res = self.res or bool(mem_res)   # ... nor (unless --cd_mem_res) around the memory
@@ -2588,6 +2597,10 @@ class ConvDeltaBlock(nn.Module):
             raise SystemExit('--cd_ceil does not combine with --cd_band')
         if gate_z and (self.ceil or self.band or tau):
             raise SystemExit('--cd_gate_z extends the default gate: not with --cd_ceil, --cd_band or --cd_tau')
+        # --cd_gate_sig: a = sigmoid(g + logit(exp(-1/w))), the keep fraction in (0, 1) like beta
+        self.sig = bool(gate_sig)
+        if self.sig and (self.ceil or self.band or tau or gate_z):
+            raise SystemExit('--cd_gate_sig replaces the default gate: not with --cd_ceil, --cd_band, --cd_tau or --cd_gate_z')
         # --cd_tau: a fixed decay per head, log a = -1/T_h (no gate, lam unused and frozen)
         self.tau = [float(t) for t in str(tau).split(',') if t.strip()] if tau else None
         self.tau_c = None            # --cd_tau with --cd_band: the fixed base windows, the gate still on
@@ -2747,6 +2760,9 @@ class ConvDeltaBlock(nn.Module):
             loga = (-1.0 / torch.tensor(self.tau, device=beta.device, dtype=beta.dtype)).expand_as(beta).contiguous()
         elif self.band:
             loga = -self.lam.exp() * self.band ** torch.tanh(ga)
+        elif self.sig:               # --cd_gate_sig: a = sigmoid(g + c), c = logit(exp(-1/w)): tau = w at g = 0
+            r_ = self.lam.exp()                                   # 1/w
+            loga = F.logsigmoid(ga + (-r_ - torch.log(-torch.expm1(-r_))))
         elif self.ceil:              # --cd_ceil: tau in (0.05, 2w + 0.05), smooth both ends
             loga = -1.0 / (0.05 + 2 * torch.sigmoid(ga) / self.lam.exp())
         else:
@@ -2780,7 +2796,11 @@ class ConvDeltaBlock(nn.Module):
                 # < 0.01 (|g| > 4.6) and its gradient is gone: the forget gate high (tau at its floor w/2; e^z
                 # can still shorten it under --cd_gate_z) and low (tau ~ unbounded), the write gate high and low
                 # (none under --cd_beta), and a = exp(log a) underflowed to 0 in fp32 (log a < -87)
-                sat = torch.stack([(ga > _SAT_G).float().mean((0, 1)), (ga < -_SAT_G).float().mean((0, 1)),
+                # (--cd_gate_sig has no flat tail in log tau: there a_hi = windows past 65,536 ticks, a_lo = keep
+                # fraction below 1 %, the board wiped every tick)
+                ahi = (loga.detach() > -1.0 / 65536) if self.sig else (ga > _SAT_G)
+                alo = (loga.detach() < math.log(0.01)) if self.sig else (ga < -_SAT_G)
+                sat = torch.stack([ahi.float().mean((0, 1)), alo.float().mean((0, 1)),
                                    (gb > _SAT_G).float().mean((0, 1)) if self.beta_c is None else torch.zeros_like(ga[0, 0]),
                                    (gb < -_SAT_G).float().mean((0, 1)) if self.beta_c is None else torch.zeros_like(ga[0, 0]),
                                    (loga.detach() < -87.0).float().mean((0, 1))]).float() * loga.shape[0]
@@ -3673,7 +3693,7 @@ class VLAModel(nn.Module, _HubMixin):
                  cd_convs=2, cd_fw=0, cd_fw_chunk=2, cd_fw_kernel=0, cd_fw_dk=64, cd_neg=False, cd_band=0.0, cd_gamma=False,
                  cd_stem=0, cd_delta_first=False, grid_conv1d=0,
                  cd_recur=False, cd_no_res=False, cd_no_cat=False, cd_no_gp=False, cd_mem_res=False, cd_mix_out=False, cd_mix_ch=0, cd_no_bn=False, cd_tau=None, cd_qkv_conv=None, cd_ceil=False, cd_act='relu', cd_vec=False,
-                 cd_beta=None, cd_gate_z=False):
+                 cd_beta=None, cd_gate_z=False, cd_gate_sig=False):
         super().__init__()
         self.cd_vec = bool(cd_vec)   # --cd_vec: the blocks pass one token vector, not the feature map
         from transformers import AutoModelForCausalLM
@@ -3880,7 +3900,7 @@ class VLAModel(nn.Module, _HubMixin):
                                                 _block_taus(cd_tau, int(convdelta), int(cd_heads))[i], cd_qkv_conv,
                                                 bool(cd_ceil), str(cd_act or 'relu'),
                                                 _block_taus(cd_beta, int(convdelta), int(cd_heads), '--cd_beta')[i],
-                                                bool(cd_gate_z))
+                                                bool(cd_gate_z), bool(cd_gate_sig))
                                  for i in range(int(convdelta)))
                    if convdelta else None)
         self.cd_chunk, self.cd_ckpt = int(cd_chunk), False   # cd_ckpt: checkpoint each block (seq)
@@ -5430,7 +5450,7 @@ model = VLAModel(S=args.context, n_hidden=args.n_hidden, c_context=args.c_contex
                  grid_hist=args.grid_hist, grid_spiral=args.grid_spiral, grid_rings=args.grid_rings, cd_convs=args.cd_convs, cd_fw=args.cd_fw, cd_fw_chunk=args.cd_fw_chunk,
                  cd_fw_kernel=args.cd_fw_kernel, cd_fw_dk=args.cd_fw_dk, cd_neg=args.cd_neg, cd_band=args.cd_band, cd_gamma=args.cd_gamma,
                  cd_stem=args.cd_stem, cd_delta_first=args.cd_delta_first,
-                 grid_conv1d=args.grid_conv1d, cd_recur=args.cd_recur, cd_no_res=args.cd_no_res, cd_no_cat=args.cd_no_cat, cd_no_gp=args.cd_no_gp, cd_mem_res=args.cd_mem_res, cd_mix_out=args.cd_mix_out, cd_mix_ch=args.cd_mix_ch, cd_no_bn=args.cd_no_bn, cd_chunk=args.cd_chunk, cd_tau=args.cd_tau, cd_qkv_conv=args.cd_qkv_conv, cd_ceil=args.cd_ceil, cd_act=args.cd_act, cd_beta=args.cd_beta, cd_gate_z=args.cd_gate_z,
+                 grid_conv1d=args.grid_conv1d, cd_recur=args.cd_recur, cd_no_res=args.cd_no_res, cd_no_cat=args.cd_no_cat, cd_no_gp=args.cd_no_gp, cd_mem_res=args.cd_mem_res, cd_mix_out=args.cd_mix_out, cd_mix_ch=args.cd_mix_ch, cd_no_bn=args.cd_no_bn, cd_chunk=args.cd_chunk, cd_tau=args.cd_tau, cd_qkv_conv=args.cd_qkv_conv, cd_ceil=args.cd_ceil, cd_act=args.cd_act, cd_beta=args.cd_beta, cd_gate_z=args.cd_gate_z, cd_gate_sig=args.cd_gate_sig,
                  cd_vec=args.cd_vec,
                  up_windows=[float(w) for w in str(args.up_ema).split(',') if w.strip()] if args.up_ema else None)
 _VOCAB_KEYS = ('tok_embed.weight', 'text_dec.lmhead.weight')
@@ -5846,6 +5866,8 @@ def _model_graph(model):
                 mem += f'; windows within x{b.band:g} of fixed bases (--cd_band)'
             elif getattr(b, 'ceil', False):
                 mem += '; windows below a smooth ceiling of 2x the base (--cd_ceil)'
+            elif getattr(b, 'sig', False):
+                mem += '; a = sigmoid(g_a + logit(exp(-1/w))), keep fraction in (0, 1), no floor (--cd_gate_sig)'
             elif getattr(b, 'zgate', None) is not None:
                 mem += '; a = exp(-(2/w) sigmoid(g_a) e^z), z per head from zgate: no w/2 floor (--cd_gate_z)'
             if b.fw:
@@ -5946,7 +5968,9 @@ def _model_graph(model):
             out.append(dict(name=f'cd.{mq.group(1)} u = x + mix(x)', op='Add (residual)', inp=r['inp'],
                             out=r['inp'], tr=0, fr=0))
         if mg and cd[int(mg.group(1))].tau is None and not cd[int(mg.group(1))].ceil and not cd[int(mg.group(1))].band:
-            r = dict(r, op=r['op'] + ': per head b = sigmoid(g_b), a = exp(-(2/w_h) sigmoid(g_a))')
+            r = dict(r, op=r['op'] + (': per head b = sigmoid(g_b), a = sigmoid(g_a + logit(exp(-1/w_h)))'
+                                      if cd[int(mg.group(1))].sig else
+                                      ': per head b = sigmoid(g_b), a = exp(-(2/w_h) sigmoid(g_a))'))
         if getattr(model, 'onehot', False) and r['name'] == 'tok_embed':   # --byte_onehot: fixed identities
             r = dict(r, op=f'one-hot: F.one_hot(byte, {model.vocab}) (a fixed {model.vocab}x{model.vocab} identity, '
                            'no trained weights)', tr=0, fr=0)
@@ -8674,14 +8698,15 @@ def _mem_lines(step):
                   (' S' + ''.join(f'{Sv[h]:8.2f}' for h in hs) if Sv is not None else '') +
                   (tail if hs[-1] == b.H - 1 else ''))
         if sat is not None:          # SAT: per kind, the mean over the heads / the worst head (its index), %
-            _emit(f'SAT step {step:10} block {bi:2} % of entries |g| > {_SAT_G} (mean/max head):' + ''.join(
+            _emit(f'SAT step {step:10} block {bi:2} % of entries |g| > {_SAT_G}'
+                  + (' (a: tau > 65536 / a < 0.01)' if b.sig else '') + ' (mean/max head):' + ''.join(
                 f' {nm} {sat[j].mean().item():5.2f}/{sat[j].max().item():5.1f} h{int(sat[j].argmax()):<2}'
                 for j, nm in enumerate(('a_hi', 'a_lo', 'b_hi', 'b_lo'))) +
                 f' a=0 {sat[4].mean().item():5.2f}/{sat[4].max().item():5.1f}')
         # floor: heads whose median window is within 10 % of the default gate's minimum w/2 (tau = w / 2 sigma(g));
         # only that gate form has one (--cd_ceil, --cd_band and --cd_tau differ)
         fl = (sum(1 for h in range(b.H) if p50[h] < 0.55 * w[h])
-              if not (b.ceil or b.band or b.tau is not None or b.zgate is not None) else None)
+              if not (b.ceil or b.band or b.tau is not None or b.zgate is not None or b.sig) else None)
         fits.append(_pl_fit(w, p50) + (fl,))
     # MEMFIT: do the effective windows still follow a power law over the heads (as the base ladder does)?
     fl_on = all(f[3] is not None for f in fits)
