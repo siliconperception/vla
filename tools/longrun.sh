@@ -89,11 +89,18 @@ for (( attempt=0; attempt<=MAXR; attempt++ )); do
     echo "longrun: COMPLETE at step $AFTER ($(date))" | tee -a $STATE
     exit 0
   fi
-  # A run that dies without advancing the checkpoint at all is failing on startup, not
-  # mid-training; retrying it in a tight loop just burns the restart budget.
-  if [ "$AFTER" = "$DONE" ]; then
+  # A run that dies without advancing the checkpoint AND without training a step past it is
+  # failing on startup, not mid-training; retrying it in a tight loop just burns the restart
+  # budget.  One that trained past the checkpoint and died before the next save (a NaN halt
+  # within an eval interval) is a mid-run failure: retry at once (until 2026-12-29 it backed
+  # off 300s too, as v813 did twice at 850K).  The log's last STEP line tells them apart: on
+  # --load vla.py rebuilds log/exp.$M up to the checkpoint, so a step past DONE was trained.
+  LAST=$(grep -E '^STEP +[0-9]+ ' log/exp.$M 2>/dev/null | tail -1 | awk '{print $2}')
+  if [ "$AFTER" = "$DONE" ] && [ "${LAST:-0}" -le "$DONE" ]; then
     echo "longrun: no progress this attempt -- backing off 300s" | tee -a $STATE
     sleep 300
+  elif [ "$AFTER" = "$DONE" ]; then
+    echo "longrun: died at step $LAST before the next checkpoint -- retrying now" | tee -a $STATE
   fi
 done
 echo "longrun: EXHAUSTED $MAXR restarts, giving up ($(date))" | tee -a $STATE
