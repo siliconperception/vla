@@ -2584,7 +2584,7 @@ class ConvDeltaBlock(nn.Module):
         w = torch.logspace(math.log10(4), math.log10(4096), H) if H > 1 else torch.tensor([64.0])
         self.lam = nn.Parameter(-torch.log(w))
         self.scan_ckpt = True        # each scan chunk checkpointed (off under a block checkpoint)
-        self.stats = None            # training: [2, H], the last window's median log tau and mean beta per head
+        self.stats = None            # training: [3, H], the last window's median log tau, mean beta and mean sigmoid(g_a) per head
         self.mem_acc, self.mem_n = None, 0   # MEM lines: [3, H] sums since the last MEM line (see _proj)
         self.sat_acc = None          # SAT lines: [5, H] saturated fractions x rows since the last MEM line
         # --cd_band F: the window stays within [w/F, w F] and w is fixed
@@ -2789,7 +2789,9 @@ class ConvDeltaBlock(nn.Module):
                 acc = torch.cat([r.mean(0, keepdim=True), ql]) * loga.shape[0]
                 # per head, this call's median log tau (uncapped: the STEP line's tau is exp of its mean over
                 # heads and blocks, the geometric mean of the medians) and mean write strength
-                self.stats = torch.stack([ql[0], beta.detach().float().mean((0, 1))])
+                # (and the forget gate's dial sigmoid(g_a), mean per head: --cd_gate_sig's fgate, 0.5 = the base window)
+                self.stats = torch.stack([ql[0], beta.detach().float().mean((0, 1)),
+                                          torch.sigmoid(ga.detach().float()).mean((0, 1))])
                 self.mem_acc = acc if self.mem_acc is None else self.mem_acc + acc
                 self.mem_n += loga.shape[0]
                 # SAT lines: per head, the share of entries in a gate's flat tail, where sigmoid' = s (1 - s)
@@ -11427,6 +11429,8 @@ try:
                 _gm = math.exp(min(_st[:, 0].mean().item(), 700.0))
                 line += ' tau {} beta {:6.4f}'.format(f'{_gm:8.1f}' if _gm < 1e7 else f'{_gm:8.2e}',   # plain: parsers
                                                      _st[:, 1].mean().item())
+                if model.cd[0].sig:          # --cd_gate_sig: fgate, the forget gate's dial sigmoid(g_a) as beta is
+                    line += ' fgate {:6.4f}'.format(_st[:, 2].mean().item())   # the write gate's: 0.5 = at the base window
             else:
                 flat = (model.regs(model.dff) if model.K else model.dff).reshape(-1)
                 line += ' dff_mean {:12.5f} dff_std {:12.5f} dff_max {:11.3f}'.format(

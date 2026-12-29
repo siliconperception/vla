@@ -38,7 +38,7 @@
 #              With MEM lines (p50) the STEP tau is replaced by the heads' median effective window over their base
 #              window, p50 / w (left, log), at each MEM step: three lines, the geometric mean over the low, mid and
 #              high thirds of every block's ladder, and lines at 1 (the base window) and 0.5 (the default gate's
-#              floor w/2); beta stays right
+#              floor w/2); beta (and fgate, --cd_gate_sig's forget-gate dial) stay right
 #   dw         DW lines: per weight group, u the mean update per optimizer step relative to the weights
 #              (left, log) and r net move / path length (right; dotted, with the 1/sqrt(K) jitter floor)
 #   babylm     eval accuracy %: EVALBL macro per BabyLM suite (blimp, supplement, ewok, entity; circles, ema solid,
@@ -843,7 +843,8 @@ if 'other' in axes:
     # order of magnitude below the largest goes on a second right axis
     # with MEM lines the left axis is theirs (p50 / w per head, log) and the STEP tau is not drawn: the rest of
     # the columns but beta share one right axis
-    rest = [k for k in _other if k != 'beta' and not (mem and k == 'tau')]
+    _gates = [k for k in ('beta', 'fgate') if k in _other]   # sigmoid dials, both in (0, 1): one right axis
+    rest = [k for k in _other if k not in _gates and not (mem and k == 'tau')]
     mags = {k: np.nanmedian(np.abs(cols[k])) for k in rest}
     big = max(mags.values()) if mags else 0
     small = rest if mem else [k for k in rest if big and mags[k] < big / 20]
@@ -875,10 +876,10 @@ if 'other' in axes:
                      f'every block\'s ladder; '
                      f'at {_fmt_step(sl)}: {np.sum(lr_ < 0.55)} of {lr_.size} heads within 10% of w/2, geometric mean '
                      f'p50/w {np.exp(np.log(lr_).mean()):.3f}', fontsize=8, loc='left', pad=2)
-    if 'beta' in _other:
-        groups.append((twin(ax, EV_COLORS[_other.index('beta') % 5], 0.06 if small else 0.0), ['beta'],
+    if _gates:
+        groups.append((twin(ax, EV_COLORS[_other.index(_gates[0]) % 5], 0.06 if small else 0.0), _gates,
                        ' (right, outer)' if small else ' (right)'))
-        groups[-1][0].set_ylabel('beta')
+        groups[-1][0].set_ylabel(' / '.join(_gates))
     for a_, ks, sfx in groups:
         for k in ks:
             c = EV_COLORS[_other.index(k) % 5]
@@ -896,7 +897,7 @@ if 'other' in axes:
             lo, hi = float(v.min()), float(v.max())
             r = (hi - lo) or abs(hi) or 1.0
             a_.set_ylim(lo - 0.35 * r, hi + 0.08 * r)
-            if ks == ['beta']:          # beta = sigmoid(.): its natural range
+            if ks == _gates:            # beta, fgate = sigmoid(.): their natural range
                 a_.set_ylim(0, 1)
     if mem:                                         # the floor's points fill the bottom right
         ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=6)
