@@ -38,7 +38,7 @@
 #              With MEM lines (p50) the STEP tau is replaced by the heads' median effective window over their base
 #              window, p50 / w (left, log), at each MEM step: three lines, the geometric mean over the low, mid and
 #              high thirds of every block's ladder, and lines at 1 (the base window) and 0.5 (the default gate's
-#              floor w/2); beta (and fgate, --cd_gate_sig's forget-gate dial) stay right
+#              floor w/2, only for a run on that gate); beta (and fgate, --cd_gate_sig's forget-gate dial) stay right
 #   dw         DW lines: per weight group, u the mean update per optimizer step relative to the weights
 #              (left, log) and r net move / path length (right; dotted, with the 1/sqrt(K) jitter floor)
 #   babylm     eval accuracy %: EVALBL macro per BabyLM suite (blimp, supplement, ewok, entity; circles, ema solid,
@@ -245,6 +245,14 @@ def _vla_defaults():
     return out
 
 
+def _gate_floor(a):
+    """True when the run's forget gate is the default one, whose window cannot go below w/2: not under
+    --cd_gate_sig (a plain sigmoid, no floor), --cd_gate_z (floor-free) or --cd_tau (fixed windows, no gate).
+    A flag missing from an older ARGS line is at its default (the floored gate)."""
+    on = lambda k: a.get(k, 'False') not in ('False', 'None', "''", '')
+    return not (on('cd_gate_sig') or on('cd_gate_z') or on('cd_tau'))
+
+
 def _tmode(a):
     """The EVALTV column a limited-vocabulary run trains on: ce_okr (--target_softmax), ce_ok (--target_loss), or
     None (the run trains on every token). The ARGS line is printed before --target_softmax sets target_loss."""
@@ -419,6 +427,7 @@ def parselog(fn):
                 sh=np.array([(k,) + v for k, v in sorted(sh.items())], dtype=float).reshape(-1, 8),
                 bl={k: np.array(sorted(v.items()), dtype=float).reshape(-1, 2) for k, v in bl.items()},
                 chance=chance, bench=bench, tv=tv, rx={k: dict(sorted(v.items())) for k, v in rx.items()}, mem=dict(sorted(mem.items())), memfit=memfit, tmode=_tmode(argsets[-1] if argsets else {}),
+                gfloor=_gate_floor(argsets[-1] if argsets else {}),
                 tokenizer=(argsets[-1].get('tokenizer', '') if argsets else '').strip("'"), mix=(argsets[-1].get('mix', '') if argsets else '').strip("'"))
 
 
@@ -865,7 +874,8 @@ if 'other' in axes:
             hs += ax.plot(ss, ys, '.-', color=c, markersize=3, linewidth=1.2, alpha=0.9,
                           label=f'{name} (heads {hh[0]}-{hh[-1]})')
         hs += ax.plot([x0, x1], [1, 1], '-', color='w', linewidth=0.8, alpha=0.4, label='p50 = w')
-        hs += ax.plot([x0, x1], [0.5, 0.5], ':', color='w', linewidth=1.0, alpha=0.6, label='w/2 (gate floor)')
+        if d['gfloor']:                         # only the default gate has the w/2 floor
+            hs += ax.plot([x0, x1], [0.5, 0.5], ':', color='w', linewidth=1.0, alpha=0.6, label='w/2 (gate floor)')
         ax.set_yscale('log')
         _logticks(ax)
         allr = np.concatenate([l.get_ydata() for l in ax.lines if l.get_label().endswith(')')])
@@ -875,8 +885,10 @@ if 'other' in axes:
         lr_ = np.array([p_ / w_ for w_, p_ in mem[sl].values() if w_ > 0 and p_ > 0])
         ax.set_title(f'MEM: median window p50 over base window w, geometric mean over the low, mid and high thirds of '
                      f'every block\'s ladder; '
-                     f'at {_fmt_step(sl)}: {np.sum(lr_ < 0.55)} of {lr_.size} heads within 10% of w/2, geometric mean '
-                     f'p50/w {np.exp(np.log(lr_).mean()):.3f}', fontsize=8, loc='left', pad=2)
+                     f'at {_fmt_step(sl)}: '
+                     + (f'{np.sum(lr_ < 0.55)} of {lr_.size} heads within 10% of w/2, ' if d['gfloor'] else
+                        f'{np.sum(lr_ < 0.5)} of {lr_.size} heads below w/2, ')
+                     + f'geometric mean p50/w {np.exp(np.log(lr_).mean()):.3f}', fontsize=8, loc='left', pad=2)
     if _gates:
         groups.append((twin(ax, EV_COLORS[_other.index(_gates[0]) % 5], 0.06 if small else 0.0), _gates,
                        ' (right, outer)' if small else ' (right)'))
