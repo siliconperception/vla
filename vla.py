@@ -5858,17 +5858,26 @@ def _model_graph(model):
 
     def hook(m, inp, out):
         n = names[m]
-        tr = sum(p.numel() for p in m.parameters(recurse=False) if p.requires_grad)
-        fr = sum(p.numel() for p in m.parameters(recurse=False) if not p.requires_grad)
-        if isinstance(m, (nn.BatchNorm2d, nn.BatchNorm1d, nn.ReLU, nn.AvgPool2d)) and rows:
-            rows[-1]['op'] += ' + ' + _op_repr(m)
+        rec = isinstance(m, _DWGate)             # the gate: one row, its convs inside
+        tr = sum(p.numel() for p in m.parameters(recurse=rec) if p.requires_grad)
+        fr = sum(p.numel() for p in m.parameters(recurse=rec) if not p.requires_grad)
+        if isinstance(m, (nn.BatchNorm2d, nn.BatchNorm1d, nn.ReLU, nn.SiLU, nn.AvgPool2d)) and rows:
+            rows[-1]['op'] += ' + ' + _op_repr(m) + (' (elementwise)' if isinstance(m, (nn.ReLU, nn.SiLU)) else '')
             rows[-1]['out'] = shape(out)
             return
-        op = _op_repr(m)
-        rows.append(dict(name=n, op=op, inp=shape(inp), out=shape(out), tr=tr, fr=fr))
+        if rec:                                  # --cd_act dwgate / dwpwgate / pwdwgate / pwgate
+            cv = ([m.pw, m.dw] if m.pw_first else [m.dw, m.pw])
+            cv = ' then '.join(_op_repr(c) for c in cv if c is not None)
+            rows.append(dict(name=f'{n} (gate)', inp=shape(inp), out=shape(out), tr=tr, fr=fr,
+                             op=f'r = sqrt(mean over channels of y^2) per position, z = y / r (elementwise); '
+                                f'g = sigmoid({cv}(z)) (elementwise); y * g (elementwise multiply)'))
+            return
+        rows.append(dict(name=n, op=_op_repr(m), inp=shape(inp), out=shape(out), tr=tr, fr=fr))
 
+    gate_kids = {id(c) for g in model.modules() if isinstance(g, _DWGate) for c in g.modules() if c is not g}
     hooks = [m.register_forward_hook(hook) for n, m in model.named_modules()
-             if not list(m.children()) and not isinstance(m, nn.Identity)
+             if (isinstance(m, _DWGate) or not list(m.children())) and not isinstance(m, nn.Identity)
+             and id(m) not in gate_kids
              and not n.startswith('img_enc') and not re.match(r'cd\.\d+\.qc$', n)]   # (qc: its own row below)
     was = model.training
     model.eval()
@@ -5917,7 +5926,10 @@ def _model_graph(model):
         if mb and mb.group(2) == 'out':          # ... and its memories, read before out
             b = cd[int(mb.group(1))]
             mem = (f'{b.H} heads of {b.d}x{b.d} per position: S = a S (I - b k k^T) + b v k^T, '
-                   f'read S q (S[t-1] from the state); q, k L2-normalized (F.normalize)'
+                   f'read S q (S[t-1] from the state); q, k L2-normalized (F.normalize). Per head and position, '
+                   f'in order: q, k / their L2 norms (elementwise); p = S k (matrix-vector); S - (b p) k^T '
+                   f'(scalar x vector, outer product, subtract); x a (scalar x matrix); + (b v) k^T (scalar x '
+                   f'vector, outer product, add); read o = S q (matrix-vector)'
                    + ('' if b.tau is not None or b.band or not b.lam.requires_grad
                       else f'; params: the {b.H} learned base windows w_h'))
             if b.neg is not None:
@@ -6028,9 +6040,10 @@ def _model_graph(model):
             out.append(dict(name=f'cd.{mq.group(1)} u = x + mix(x)', op='Add (residual)', inp=r['inp'],
                             out=r['inp'], tr=0, fr=0))
         if mg and cd[int(mg.group(1))].tau is None and not cd[int(mg.group(1))].ceil and not cd[int(mg.group(1))].band:
-            r = dict(r, op=r['op'] + (': per head b = sigmoid(g_b), a = sigmoid(g_a + logit(exp(-1/w_h)))'
+            r = dict(r, op=r['op'] + (': per head b = sigmoid(g_b), a = sigmoid(g_a + logit(exp(-1/w_h))) '
+                                      '(add a constant per head, sigmoid: elementwise)'
                                       if cd[int(mg.group(1))].sig else
-                                      ': per head b = sigmoid(g_b), a = exp(-(2/w_h) sigmoid(g_a))'))
+                                      ': per head b = sigmoid(g_b), a = exp(-(2/w_h) sigmoid(g_a)) (elementwise)'))
         if getattr(model, 'onehot', False) and r['name'] == 'tok_embed':   # --byte_onehot: fixed identities
             r = dict(r, op=f'one-hot: F.one_hot(byte, {model.vocab}) (a fixed {model.vocab}x{model.vocab} identity, '
                            'no trained weights)', tr=0, fr=0)
