@@ -34,11 +34,13 @@
 #   generation GENSCORE min_p (left), GENSCORE / EVALG fluency % (right)
 #   eval diag  EVALW warm penalty (left), EVAL runaway % and GENSCORE rep1 % (right)
 #   data       ep_* passes (left), ex_* examples and steps/s from the wall clock (right)
-#   other      'tau': any STEP column not named above (tau, beta, win*, loss_<corpus>, ...), so nothing is dropped.
+#   other      'tau': any STEP column not named above or below (tau, win*, loss_<corpus>, ...), so nothing is dropped.
 #              With MEM lines (p50) the STEP tau is replaced by the heads' median effective window over their base
 #              window, p50 / w (left, log), at each MEM step: three lines, the geometric mean over the low, mid and
 #              high thirds of every block's ladder, and lines at 1 (the base window) and 0.5 (the default gate's
-#              floor w/2, only for a run on that gate); beta (and fgate, --cd_gate_sig's forget-gate dial) stay right
+#              floor w/2, only for a run on that gate)
+#   gates      beta (the write gate) and fgate (--cd_gate_sig's forget-gate dial), both means of sigmoids, (0, 1),
+#              with a line at 0.5
 #   dw         DW lines: per weight group, u the mean update per optimizer step relative to the weights
 #              (left, log) and r net move / path length (right; dotted, with the 1/sqrt(K) jitter floor)
 #   babylm     eval accuracy %: EVALBL macro per BabyLM suite (blimp, supplement, ewok, entity; circles, ema solid,
@@ -575,6 +577,7 @@ def _fmt_step(s):
 KNOWN = {'loss', 'grad', 'g1', 'lr', 'mom', 'dff_mean', 'dff_std', 'dff_max'}
 _data_cols = [k for k in cols if re.match(r'(ex|ep|tok)_', k)]
 _other = [k for k in cols if k not in KNOWN and k not in _data_cols]
+_gates = [k for k in ('beta', 'fgate') if k in _other]  # the sigmoid dials, both in (0, 1): the gates panel
 _train = {c.split(':')[0] for c in d['mix'].split(',') if c}    # the corpora the run trains on now
 _trained = lambda k: not _train or k.split('~', 1)[0] in _train   # an EVAL key is corpus[~ema]
 _ev_main = (sorted((not _trained(k), k) for k, a in ev.items() if a.size)[0][1]   # a trained corpus first
@@ -588,19 +591,20 @@ _have = dict(
     generation=bool(gs.size) or any(a.size for a in eg.values()),
     diag=any(a.size for a in evw.values()) or _ev_main is not None,
     data=bool(_data_cols) or walls.size > 1,
-    other=bool(_other) or bool(mem),
+    other=any(k not in _gates for k in _other) or bool(mem),
+    gates=bool(_gates),
     dw=bool(dw),
     babylm=bool(bl),
     fluency=bool(gs.size) or any(a.size for a in eg.values()),
     sharp=bool(sh.size),
     reach=bool(xr),
 )
-_VIEW = dict(default=('restarts', 'loss', 'optimizer', 'other', 'babylm', 'fluency', 'sharp', 'reach'))
+_VIEW = dict(default=('restarts', 'loss', 'optimizer', 'other', 'gates', 'babylm', 'fluency', 'sharp', 'reach'))
 panels = [p for p, h in _have.items() if h and (args.view == 'all' or p in _VIEW[args.view])]
 if not panels:
     raise SystemExit('nothing to draw')
 HEIGHT = dict(restarts=2.1, loss=3.6, distance=2.2, optimizer=2.2, state=2.0, generation=2.2, diag=2.0, data=1.8,
-              other=2.4, dw=2.6, babylm=3.0, fluency=2.2, sharp=2.4, reach=2.8)
+              other=2.4, gates=1.8, dw=2.6, babylm=3.0, fluency=2.2, sharp=2.4, reach=2.8)
 
 plt.style.use('dark_background')
 fig = plt.figure(figsize=(15, 1.8 + sum(HEIGHT[p] for p in panels)))     # (0.6 in of it: the training-time axis)
@@ -850,11 +854,10 @@ if 'data' in axes:
 if 'other' in axes:
     ax = axes['other']
     hs = []
-    # beta (the memories' write strength, in (0, 1)) always on its own right axis; of the rest, a column an
-    # order of magnitude below the largest goes on a second right axis
+    # beta and fgate have their own panel (gates, below); of the rest, a column an order of magnitude below the
+    # largest goes on a right axis
     # with MEM lines the left axis is theirs (p50 / w per head, log) and the STEP tau is not drawn: the rest of
-    # the columns but beta share one right axis
-    _gates = [k for k in ('beta', 'fgate') if k in _other]   # sigmoid dials, both in (0, 1): one right axis
+    # the columns share one right axis
     rest = [k for k in _other if k not in _gates and not (mem and k == 'tau')]
     mags = {k: np.nanmedian(np.abs(cols[k])) for k in rest}
     big = max(mags.values()) if mags else 0
@@ -890,10 +893,6 @@ if 'other' in axes:
                      + (f'{np.sum(lr_ < 0.55)} of {lr_.size} heads within 10% of w/2, ' if d['gfloor'] else
                         f'{np.sum(lr_ < 0.5)} of {lr_.size} heads below w/2, ')
                      + f'geometric mean p50/w {np.exp(np.log(lr_).mean()):.3f}', fontsize=8, loc='left', pad=2)
-    if _gates:
-        groups.append((twin(ax, EV_COLORS[_other.index(_gates[0]) % 5], 0.06 if small else 0.0), _gates,
-                       ' (right, outer)' if small else ' (right)'))
-        groups[-1][0].set_ylabel(' / '.join(_gates))
     for a_, ks, sfx in groups:
         for k in ks:
             c = EV_COLORS[_other.index(k) % 5]
@@ -911,12 +910,24 @@ if 'other' in axes:
             lo, hi = float(v.min()), float(v.max())
             r = (hi - lo) or abs(hi) or 1.0
             a_.set_ylim(lo - 0.35 * r, hi + 0.08 * r)
-            if ks == _gates:            # beta, fgate = sigmoid(.): their natural range
-                a_.set_ylim(0, 1)
     if mem:                                         # the floor's points fill the bottom right
         ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=6)
     else:
         legend(ax, hs, 'lower right')
+
+# gates: the write gate beta and (--cd_gate_sig) the forget gate's dial fgate, means of sigmoids in (0, 1) ---------
+if 'gates' in axes:
+    ax = axes['gates']
+    hs = []
+    for k, c in zip(_gates, ('#81c784', '#f06292')):
+        ax.plot(step, cols[k], '.', color=c, markersize=1, alpha=0.3)
+        rx, ry = roll(step, cols[k], args.smooth)
+        hs += ax.plot(rx, ry, '-', color=c, linewidth=1.0, alpha=0.9, label=k)
+    hs += ax.plot([x0, x1], [0.5, 0.5], ':', color='w', linewidth=0.8, alpha=0.5,
+                  label='0.5' + (' (fgate: each head at its base window)' if 'fgate' in _gates else ''))
+    ax.set_ylim(0, 1)
+    style(ax, 'gate (sigmoid)')
+    legend(ax, hs, 'lower right')
 
 # DW: weight movement per group ----------------------------------------------------------------
 DW_COLORS = dict(all='w', conv='#4fc3f7', qkv='#81c784', mout='#f06292', gate='#ffd54f', dec='#ba68c8')
