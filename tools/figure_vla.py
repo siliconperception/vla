@@ -1,6 +1,6 @@
 """Draw docs/figures/vla_<model>.svg: one clock tick of a VLA model, 16:9 (1920 x 1080).
 
-usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760|v761|v765|v778|v791|v802|v803|v813] [--out OUT]
+usage: python tools/figure_vla.py [--model v498|v499|v502|v505|v511|v531|v533|v536|v538|v540|v541|v552|v564|v569|v579|v583|v592|v594|v597|v624|v626|v646|v650|v657|v662|v736|v739|v752|v760|v761|v765|v778|v791|v802|v803|v813|v820] [--out OUT]
 
 v498: recurrent CNN + two order-2 Legendre memories (4096, 64 ticks) + copy + recall attention, never
 reset. v499: no registers, the recall attention's ring is the whole state, reset at each example.
@@ -77,12 +77,14 @@ v813: v791's blocks on a 7x7 grid, 7 blocks of 7 convs, 16 heads of 24 per posit
 log-spaced ladder 1 ... 8,192 ticks per block (--cd_windows 1:8192 --cd_fixed_windows), and the forget gate a plain
 sigmoid (--cd_gate_sig: alpha = sigmoid(g + c_w), c_w = logit(exp(-1/w))); pane A shrunk to fit, and a third pane
 (C, 1920 x 3240 in all) drawing the gate: its dataflow next to the write gate, the old gate, alpha and tau against g,
-and the windows measured per block at step 350K against v810."""
+and the windows measured per block at step 350K against v810.
+v820: v813 without the q/k/v conv (--cd_qkv_conv ''): q, k, v straight from the 1x1 convs, no FIFO; the state is the
+memories alone (3,161,088 values). Pane C as v813's (the gate is the same; its measured windows are v813's)."""
 import argparse
 import re
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760', 'v761', 'v765', 'v778', 'v791', 'v802', 'v803', 'v813'))
+ap.add_argument('--model', default='v498', choices=('v498', 'v499', 'v502', 'v505', 'v511', 'v531', 'v533', 'v536', 'v538', 'v540', 'v541', 'v552', 'v564', 'v569', 'v579', 'v583', 'v592', 'v594', 'v597', 'v624', 'v626', 'v646', 'v650', 'v657', 'v662', 'v736', 'v739', 'v752', 'v760', 'v761', 'v765', 'v778', 'v791', 'v802', 'v803', 'v813', 'v820'))
 ap.add_argument('--out', default=None)
 a = ap.parse_args()
 NAME = a.model                            # the title and file name
@@ -90,6 +92,9 @@ if a.model == 'v541':
     a.model = 'v540'                      # same model as v540
 if a.model in ('v594', 'v597'):
     a.model = 'v592'                      # same model as v592
+V820 = a.model == 'v820'                  # v813 without the q/k/v conv (--cd_qkv_conv ''): no FIFO, q, k, v from the 1x1s
+if V820:
+    a.model = 'v813'
 V813 = a.model == 'v813'                  # v791's model on 7x7, 7 blocks x 7 convs, 16 heads, a fixed window ladder, the sigmoid forget gate
 if V813:
     a.model = 'v791'
@@ -132,6 +137,7 @@ V650 = a.model == 'v650'                  # v646 + BatchNorm before every ReLU, 
 if V650:
     a.model = 'v646'
 V646 = a.model == 'v646'                  # 9x9, 5 convs, q/k/v conv, ReLU decoder tree
+QC = V646 and not V820                    # the q/k/v causal depthwise conv and its FIFO (v646 ... v813; not v820)
 NOBN = a.model in ('v624', 'v626', 'v646') and not V650   # v592 without BatchNorm (--cd_no_bn)
 if NOBN or V650:
     a.model = 'v592'
@@ -1175,7 +1181,7 @@ def draw_v536():
     line([(UX, CYb), (UX, 730)], arrow=False)
     for nm, desc, y, l2 in pr:
         line([(UX, y), (800 + OX, y)])
-        if V646 and nm in 'qkv':          # the 1x1, then the causal depthwise conv over this tick and the last 3
+        if QC and nm in 'qkv':          # the 1x1, then the causal depthwise conv over this tick and the last 3
             box(800 + OX, y - 18, 110, 36, COL['lin'], [f'1×1 conv → {nm}', desc], size=11)
             line([(910 + OX, y), (926 + OX, y)])
         else:
@@ -1184,7 +1190,7 @@ def draw_v536():
             line([(990 + OX, y), (1010 + OX, y)])
             box(1010 + OX, y - 13, 40, 26, COL['norm'], ['L2'], size=10)
     text(895 + OX, 452, 'per position: 6 heads × 32', 10.5, fill=COL['soft'])
-    if V646:                              # --cd_qkv_conv 3x3x4: Conv3d 4x3x3, groups 576, residual
+    if QC:                                # --cd_qkv_conv 3x3x4: Conv3d 4x3x3, groups 576, residual
         box(926 + OX, 468, 64, 164, COL['tconv'], ['dw conv 3×3', '× 4 ticks', '(causal)', '+ residual'], size=10)
     DX0, DY0, DW, DH = 1110 + OX, 520, 300, 240               # the delta-rule update
     box(DX0, DY0, DW, DH, COL['lmu'], [], rx=8)
@@ -1233,7 +1239,7 @@ def draw_v536():
             'windows; the gradient stops at a window\'s start.',
             '',
             'Inference: one tick at a time. Per block it',
-            'holds S and the 3-tick q, k, v FIFO, and does' if V646 else
+            'holds S and the 3-tick q, k, v FIFO, and does' if QC else 'holds S, and does' if V820 else
             'holds S, and does' if NF or NT else 'holds S and the 3-tick FIFO, and does',
             'the convs, five 1×1 projections and',
             '49 × 6 small 32×32 updates and reads.',
@@ -1247,7 +1253,7 @@ def draw_v536():
                      (COL['cnn'], False, 'conv 3×3 + BatchNorm + ReLU'),
                      (COL['lin'], False, 'conv 1×1 (linear): q, k, v, out'),
                      ] + ([(COL['tconv'], False, 'q, k, v: causal depthwise conv 3×3 × 4 ticks, residual (FIFO: 3 past ticks)')]
-                          if V646 else []) + [
+                          if QC else []) + [
                      (COL['gate'], False, 'gates: β = σ(·)(1 + tanh(·)); α: window w · 2^(−tanh(·)), w fixed per head' if NF else
                       'gates: β = σ(·), α = exp(−2 exp(λ) σ(·)), λ per head'),
                      (COL['lmu'], False, 'delta-rule update / read (linear in S)'),
@@ -1366,6 +1372,13 @@ def draw_v536():
                   for o in out]
     if V813:                              # 7x7, 7 blocks x 7 convs, 16 heads, fixed ladder, sigmoid forget gate; pane C
         v813_patch()
+    if V820:                              # no q/k/v conv: no FIFO, a smaller state
+        out[:] = [o.replace('32.56M trainable · fixed state 4,346,496 values',
+                            '32.26M trainable · state 3,161,088 (no q/k/v conv)')
+                  .replace('(S and the FIFO: reset at each document start)', '(S: reset at each document start)')
+                  .replace('(S, and the FIFO: reset at each document start)', '(S: reset at each document start)')
+                  .replace('>S and the FIFO zeroed<', '>S zeroed<')
+                  for o in out]
     open(a.out or f'docs/figures/vla_{NAME}.svg', 'w').write('\n'.join(out))
 
 
