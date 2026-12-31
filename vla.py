@@ -569,9 +569,18 @@ parser.add_argument('--cd_mix_init', default='default', choices=['default', 'he'
                          'so past ~4 convs the bias decides and units with a negative bias never fire (v789: 15%% '
                          'dead, all in convs 5-9 of 9). he: Kaiming normal for ReLU (std sqrt(2/fan_in)), bias zero: '
                          'the signal keeps its size through the stack. Init only (a --load keeps the weights)')
-parser.add_argument('--cd_act', default='relu', choices=['relu', 'silu'],
+parser.add_argument('--cd_act', default='relu', choices=['relu', 'silu', 'dwgate', 'dwpwgate'],
                     help='--convdelta: the activation after each 3x3 conv in a block: relu, or silu (x sigmoid(x): '
-                         'smooth, its gradient never exactly 0, so a unit cannot die). Restored by --load')
+                         'smooth, its gradient never exactly 0, so a unit cannot die), or dwgate: y sigmoid(dw(y / '
+                         'r)), y the conv\'s output, r its RMS over the channels at each position (so the gate '
+                         'switches alike at any signal size, as relu does) and dw a depthwise 3x3 conv (each '
+                         'channel\'s gate reads its own 3x3 neighbourhood; 9 C + C parameters a layer). dw starts '
+                         'as 1.702 at the centre, 0 elsewhere: y sigmoid(1.702 y / r), the sigmoid form of gelu on '
+                         'the normalised signal. No corner anywhere, no width change. With --cd_mix_init he the '
+                         'convs start at the gain that keeps the signal\'s size through the stack. dwpwgate: dwgate with a 1x1 '
+                         'conv after dw (a depthwise-separable gate: each channel\'s gate reads every channel\'s 3x3 '
+                         'neighbourhood; C^2 + C more parameters a layer, ~11%% of a 3x3 conv), starting as the '
+                         'identity, so it starts as dwgate. Restored by --load')
 parser.add_argument('--cd_no_bn', default=False, action=argparse.BooleanOptionalAction,
                     help='--convdelta: no BatchNorm after the 3x3 convs (conv + ReLU only; the residual '
                          'adds carry the gradient). Restored by --load')
@@ -2471,6 +2480,35 @@ def _block_taus(tau, n, H, flag='--cd_tau'):
     return [t] * n
 
 
+# --cd_act dwgate: the gate's starting slope (sigmoid(1.702 x) ~ gelu's gate) and the convs' he-style gain for it,
+# 1 / sqrt(E[(z sigmoid(1.702 z))^2]) for z ~ N(0, 1) (solved numerically; sqrt(2) is relu's)
+_DWGATE_C0 = 1.702
+_DWGATE_GAIN = 1.5393
+
+
+class _DWGate(nn.Module):
+    """--cd_act dwgate: y -> y sigmoid(dw(y / r)), r the RMS of y over channels at each position, dw a depthwise
+    3x3 conv (starting as 1.702 at the centre: y sigmoid(1.702 y / r)). Scale-free: the gate does not move when
+    y is scaled, so a small signal is neither lost nor left linear."""
+    def __init__(self, C, pw=False):
+        super().__init__()
+        self.dw = nn.Conv2d(C, C, 3, padding=1, groups=C)
+        self.pw = nn.Conv2d(C, C, 1) if pw else None   # --cd_act dwpwgate: a 1x1 after dw, starting as the identity
+        with torch.no_grad():
+            self.dw.weight.zero_()
+            self.dw.weight[:, 0, 1, 1] = _DWGATE_C0
+            self.dw.bias.zero_()
+            if pw:
+                self.pw.weight.copy_(torch.eye(C)[:, :, None, None])
+                self.pw.bias.zero_()
+
+    def forward(self, y):
+        yf = y.float()
+        z = yf * torch.rsqrt(yf.pow(2).mean(1, keepdim=True) + 1e-12)   # (the floor: finite gradients where y = 0)
+        g = self.dw(z.to(y.dtype))
+        return y * torch.sigmoid(self.pw(g) if self.pw is not None else g)
+
+
 class ConvDeltaBlock(nn.Module):
     """--convdelta: one residual block. Per tick, on x [B, C, S, S]:
          u = x + TimeConv(RMS(x))            causal depthwise conv over this and the last
@@ -2518,12 +2556,15 @@ class ConvDeltaBlock(nn.Module):
         self.mix = nn.Sequential(*[m for j in range(int(n_convs)) for m in
                                    (nn.Conv2d(C if j == 0 else Cm, Cm, 3, padding=1),
                                     nn.Identity() if no_bn else nn.BatchNorm2d(Cm, **bn),
-                                    nn.SiLU() if act == 'silu' else nn.ReLU())])
+                                    _DWGate(Cm, act == 'dwpwgate') if act in ('dwgate', 'dwpwgate') else nn.SiLU() if act == 'silu' else nn.ReLU())])
         if getattr(args, 'cd_mix_init', 'default') == 'he':   # --cd_mix_init he: Kaiming for ReLU, bias zero
             with torch.no_grad():
                 for m in self.mix:
                     if isinstance(m, nn.Conv2d):
-                        nn.init.kaiming_normal_(m.weight, mode='fan_in', nonlinearity='relu')
+                        if act in ('dwgate', 'dwpwgate'):  # std g / sqrt(fan_in): E[(z sigmoid(1.702 z))^2] g^2 = 1, z ~ N(0, 1)
+                            m.weight.normal_(0.0, _DWGATE_GAIN / math.sqrt(m.weight[0].numel()))
+                        else:
+                            nn.init.kaiming_normal_(m.weight, mode='fan_in', nonlinearity='relu')
                         m.bias.zero_()
         if mix_out:                  # --cd_mix_out: a 1x1 conv after the convs, starting as the identity
             self.mix.append(nn.Conv2d(Cm, C, 1))
@@ -9752,7 +9793,7 @@ def _dead_hook(key):
 
 if args.dead and model.cd is not None:
     for _bi, _b in enumerate(model.cd):
-        for _li, _m in enumerate([m for m in _b.mix if isinstance(m, (nn.ReLU, nn.SiLU))]):
+        for _li, _m in enumerate([m for m in _b.mix if isinstance(m, (nn.ReLU, nn.SiLU, _DWGate))]):
             _m.register_forward_hook(_dead_hook((_bi, _li)))
 
 
