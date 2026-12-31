@@ -84,8 +84,9 @@ parser.add_argument('--outliers', default=False, action='store_true',
                          'grad panels, so the startup transient does not set their scale, the SHARP panel is capped '
                          'at --lam_max, spiky panels are capped, and --yfrom zooms every axis; with --outliers every '
                          'y axis on every panel widens to its full data range (never narrower than its default)')
-parser.add_argument('--lam_max', default=20.0, type=float,
-                    help='the SHARP panel\'s y-axis top (lam), so probe spikes do not set its scale; --outliers shows all')
+parser.add_argument('--lam_max', default=1000.0, type=float,
+                    help='the SHARP panel\'s y-axis top (lam, log scale): the probe spikes (100s) stay in view, a '
+                         'failed probe (1e13) or the warmup start does not set the scale; --outliers shows all')
 parser.add_argument('--sigma', default=0.0, type=float,
                     help='cap the grad and dff_std panels at the median + N standard deviations '
                          'of the last 1000 samples instead of scaling to the samples drawn')
@@ -1017,17 +1018,23 @@ if 'sharp' in axes:                             # the raw probe: the sharpness l
                           zorder=4)             # above the lam points, which would otherwise hide it
             v.append(2 / lr[ok][-1])            # its current level sets the range (a warmup from 0 runs off the top)
     if v:
+        # log scale: the spikes (10-100x the body) and the body both readable
+        v = np.array(v, dtype=float)
+        v = v[np.isfinite(v) & (v > 0)]
+        fin = lam[np.isfinite(lam) & (lam > 0)]
         if args.outliers:                       # everything, spikes included
-            top = max(v) * 1.25                 # headroom for the legend
-        else:                                   # a fixed top: isolated probe spikes (8e13 from a failed probe) are cut off
-            fin = lam[np.isfinite(lam)]
-            top = args.lam_max
+            top = v.max() * 3                   # headroom for the legend (log)
+        else:                                   # a fixed top: a failed probe (8e13) or the warmup start is cut off
+            top = min(args.lam_max, v.max() * 3)
             hidden = int((fin > top).sum())
             if hidden:
                 print(f'lam: {hidden}/{fin.size} probes above the SHARP axis top {top:.4g} '
                       f'(max {fin.max():.4g}; --outliers shows them)')
-        ax.set_ylim(0, top)
-    style(ax, 'lam', '#ff8a65')
+        ax.set_yscale('log')
+        ax.set_ylim(v[v <= top].min() / 1.5 if (v <= top).any() else top / 10, top)
+    style(ax, 'lam (log)' if ax.get_yscale() == 'log' else 'lam', '#ff8a65')
+    if ax.get_yscale() == 'log':
+        _logticks(ax)                           # after style(), which sets a linear minor locator
     ax.legend(handles=hs, loc='upper left', fontsize=7, framealpha=0.3, ncol=len(hs))
     ax.set_title('SHARP: lam, the top Hessian eigenvalue of one training window\'s loss (the sharpness; '
                  'in units of the base lr), and 2/lr, the momentum-0 SGD stability edge', fontsize=8, loc='left', pad=2)
