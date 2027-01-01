@@ -25,6 +25,7 @@
 import argparse
 import bisect
 import collections
+import statistics
 import contextlib
 import copy
 import datetime
@@ -1104,6 +1105,10 @@ parser.add_argument('--save',       default='checkpoint.pt')
 parser.add_argument('--checkpoint', default=None, type=int,
                     help='save every N steps (default: --eval_interval, so every EVAL describes '
                          'weights on disk; 4000 without eval)')
+parser.add_argument('--ckpt_guard', default=5.0, type=float,
+                    help='skip a periodic checkpoint save while the gradient norm is blowing up: the median of the '
+                         'last 32 steps above this many times the median of the last 4,096 (0: off). At most 3 saves '
+                         'in a row are skipped. Every save first moves the old checkpoint to <save>.prev')
 parser.add_argument('--log',        default=None)
 parser.add_argument('--monitor',    default=100,  type=int, help='STEP line every N steps')
 # periodic generation
@@ -10499,12 +10504,44 @@ def _grad_norm():
     return float(torch.linalg.vector_norm(torch.stack(torch._foreach_norm(g)))) if g else 0.0
 
 
-def _save(i, n_examples):
+_gn_hist = collections.deque(maxlen=4096)   # --ckpt_guard: recent per-step gradient norms
+_guard_skips = 0
+_saved_at = [None]                          # the step of the last checkpoint written
+
+
+def _ckpt_blowing_up(i):
+    """--ckpt_guard: True (and a CKPT line) when this step's save should be skipped: the last 32 steps' median
+    gradient norm is more than --ckpt_guard times the median of the last 4,096, at most 3 saves in a row."""
+    global _guard_skips
+    if not args.ckpt_guard or len(_gn_hist) < 1024:
+        return False
+    h = list(_gn_hist)
+    recent, base = statistics.median(h[-32:]), statistics.median(h)
+    if recent <= args.ckpt_guard * base:
+        _guard_skips = 0
+        return False
+    if _guard_skips >= 3:
+        _emit(f'CKPT step {i:10} grad median {recent:.3g} vs {base:.3g} ({recent / base:.1f}x): saving anyway, '
+              f'{_guard_skips} saves skipped in a row (the last good one is {args.save}.prev)')
+        _guard_skips = 0
+        return False
+    _guard_skips += 1
+    _emit(f'CKPT step {i:10} grad median {recent:.3g} vs {base:.3g} ({recent / base:.1f}x > {args.ckpt_guard:g}): '
+          f'save skipped, {args.save} kept ({_guard_skips} in a row)')
+    return True
+
+
+def _save(i, n_examples, guard=False):
+    if guard and _ckpt_blowing_up(i):
+        return
     if not all(torch.isfinite(t).all() for t in model.state_dict().values()
                if t.is_floating_point()):
         print(f'WARNING: non-finite params at step {i}; skipping checkpoint save')
         return
     log = open(args.log).read() if os.path.exists(args.log) else ''
+    _saved_at[0] = i
+    if os.path.exists(args.save):    # the previous checkpoint, kept one save back
+        os.replace(args.save, args.save + '.prev')
     torch.save({'saved_args': vars(args), 'state_dict': model.state_dict(), 'log': log,
                 'step': i, 'examples': n_examples, 'examples_by': dict(_n_by), 'tokens': n_tokens,
                 'lr': optimizer.param_groups[0]['lr'],
@@ -11182,7 +11219,7 @@ try:
                 _plateau_see(i, (_eval_results.get(_plateau_tag()) or {}).get('clean'))
 
         if i % args.checkpoint == 0:
-            _save(i, n_examples)
+            _save(i, n_examples, guard=True)
             _release_maybe(i)
             counts = _text_drain()
             te, tt = sum(e for e, _ in counts.values()), sum(t for _, t in counts.values())
@@ -11343,6 +11380,7 @@ try:
                 _pt('backward')
                 gnorm = _grad_norm()
                 garr.append(gnorm)
+                _gn_hist.append(gnorm)
                 if not math.isfinite(gnorm):
                     print(f'\n*** HALT: non-finite grad at step {i}')
                     break
@@ -11419,6 +11457,7 @@ try:
                 _pt('backward')
                 gnorm = _grad_norm()
                 garr.append(gnorm)
+                _gn_hist.append(gnorm)
                 if not math.isfinite(gnorm):
                     print(f'\n*** HALT: non-finite grad at step {i}')
                     break
@@ -11535,7 +11574,7 @@ try:
         optimizer.zero_grad()
         i += 1
         if args.run_steps is not None and i - _start_step >= args.run_steps:
-            if i % args.checkpoint:      # the last step's weights, unless just saved
+            if _saved_at[0] != i:        # the last step's weights, unless just saved
                 _save(i, n_examples)
             break
 except KeyboardInterrupt:

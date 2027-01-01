@@ -66,6 +66,19 @@ for (( attempt=0; attempt<=MAXR; attempt++ )); do
     fi
   fi
 
+  # The same checkpoint failed twice (a NaN soon after every resume: it was saved mid-blow-up, as v820's 1.75M
+  # was): go back to the one before it, which vla.py keeps as checkpoint/$M.pt.prev.
+  if [ "$DONE" -gt 0 ] && [ "$DONE" = "${FAILED_AT:-x}" ] && [ "${FAILS:-0}" -ge 2 ] && [ -f checkpoint/$M.pt.prev ]; then
+    PREV=$(ckpt_step checkpoint/$M.pt.prev)
+    if [ "$PREV" != "-1" ] && [ "$PREV" -lt "$DONE" ]; then
+      echo "longrun: checkpoint/$M.pt (step $DONE) failed $FAILS times -- falling back to .prev (step $PREV)" | tee -a $STATE
+      mv -f checkpoint/$M.pt checkpoint/$M.pt.bad
+      cp -f checkpoint/$M.pt.prev checkpoint/$M.pt
+      DONE=$PREV
+      FAILS=0
+    fi
+  fi
+
   REM=$(( TOTAL - DONE ))
   if [ $REM -le 0 ]; then
     echo "longrun: COMPLETE at step $DONE ($(date))" | tee -a $STATE
@@ -96,6 +109,9 @@ for (( attempt=0; attempt<=MAXR; attempt++ )); do
   # off 300s too, as v813 did twice at 850K).  The log's last STEP line tells them apart: on
   # --load vla.py rebuilds log/exp.$M up to the checkpoint, so a step past DONE was trained.
   LAST=$(grep -E '^STEP +[0-9]+ ' log/exp.$M 2>/dev/null | tail -1 | awk '{print $2}')
+  if [ "$AFTER" = "$DONE" ]; then     # count failures at the same checkpoint (for the .prev fallback)
+    [ "$DONE" = "${FAILED_AT:-x}" ] && FAILS=$(( ${FAILS:-0} + 1 )) || { FAILED_AT=$DONE; FAILS=1; }
+  fi
   if [ "$AFTER" = "$DONE" ] && [ "${LAST:-0}" -le "$DONE" ]; then
     echo "longrun: no progress this attempt -- backing off 300s" | tee -a $STATE
     sleep 300
