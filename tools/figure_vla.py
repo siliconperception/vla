@@ -79,7 +79,8 @@ sigmoid (--cd_gate_sig: alpha = sigmoid(g + c_w), c_w = logit(exp(-1/w))); pane 
 (C, 1920 x 3240 in all) drawing the gate: its dataflow next to the write gate, the old gate, alpha and tau against g,
 and the windows measured per block at step 350K against v810.
 v820: v813 without the q/k/v conv (--cd_qkv_conv ''): q, k, v straight from the 1x1 convs, no FIFO; the state is the
-memories alone (3,161,088 values). Pane C as v813's (the gate is the same; its measured windows are v813's)."""
+memories alone (3,161,088 values). No pane C (1920 x 2160); pane B redrawn as the convs, then one memory cell (everything
+after the convs is per position): one 1x1 in, fade / look up / correct / read, one 1x1 out."""
 import argparse
 import re
 
@@ -1371,20 +1372,128 @@ def draw_v536():
                            'decay exp(−2 exp(λ) σ(·) − 2⁻¹⁶)')
                   for o in out]
     if V813:                              # 7x7, 7 blocks x 7 convs, 16 heads, fixed ladder, sigmoid forget gate; pane C
-        v813_patch()
+        v813_patch(pane_c=not V820)
     if V820:                              # no q/k/v conv: no FIFO, a smaller state
         out[:] = [o.replace('32.56M trainable · fixed state 4,346,496 values',
                             '32.26M trainable · state 3,161,088 (no q/k/v conv)')
                   .replace('(S and the FIFO: reset at each document start)', '(S: reset at each document start)')
                   .replace('(S, and the FIFO: reset at each document start)', '(S: reset at each document start)')
                   .replace('>S and the FIFO zeroed<', '>S zeroed<')
+                  .replace('keep a = σ(g + c_w) · pane C', 'keep a = σ(g + c_w)')
                   for o in out]
+        v820_pane_b()
     open(a.out or f'docs/figures/vla_{NAME}.svg', 'w').write('\n'.join(out))
 
 
-def v813_patch():
+def v820_pane_b():
+    """v820: pane B redrawn. Everything after the convs is per position (1x1 convs and the memories), so the block is
+    drawn as the convs, then one memory cell, the same at each of the 49 positions: one 1x1 conv in (q, k, v and the
+    two gates, one matrix), the update and read as four plain steps, one 1x1 conv out."""
+    g0 = out.index('<g transform="translate(0,1080)">')
+    del out[g0:]
+    out.append('<g transform="translate(0,1080)">')
+    text(30, 46, 'B · one block (all 7 have this structure, each with its own weights and memory)', 22,
+         anchor='start', weight='bold')
+    text(30, 70, 'x: 256×7×7 per tick · the 3×3 convs are the only step that mixes grid positions; after them, everything '
+         'happens at each of the 49 positions on its own, with the same weights everywhere', 13, anchor='start',
+         fill='#424242')
+    CY = 190
+    text(40, CY - 14, 'x', 14, anchor='start', weight='bold')
+    text(40, CY + 22, 'from below', 10, anchor='start', fill=COL['soft'])
+    line([(40, CY), (100, CY)])
+    dot(70, CY)
+    xx = 100
+    for k in range(7):                    # the convs
+        box(xx, CY - 70, 36, 140, COL['cnn'], ['conv 3×3 · ReLU'], size=10, vertical=True)
+        line([(xx + 36, CY), (xx + 48, CY)])
+        xx += 48
+    box(xx, CY - 70, 36, 140, COL['lin'], ['1×1 conv'], size=10, vertical=True)
+    line([(xx + 36, CY), (548, CY)])
+    text(300, CY + 96, 'mixing across the grid: each conv reaches one position further, 7 reach all 49', 11,
+         fill=COL['soft'])
+    line([(70, CY), (70, CY + 110), (560, CY + 110), (560, CY + 12)])
+    out.append(f'<circle cx="560" cy="{CY}" r="12" fill="#ffffff" stroke="{COL["ink"]}" stroke-width="1.3"/>')
+    text(560, CY + 5, '+', 15, weight='bold')
+    line([(572, CY), (1788, CY)])
+    text(604, CY - 12, 'u', 14, weight='bold')
+    out.append(f'<circle cx="1800" cy="{CY}" r="12" fill="#ffffff" stroke="{COL["ink"]}" stroke-width="1.3"/>')
+    text(1800, CY + 5, '+', 15, weight='bold')
+    line([(1812, CY), (1890, CY)])
+    text(1776, CY - 16, "x' to the next block", 12, anchor='end', weight='bold')
+    dot(604, CY)
+
+    # the memory cell, one per position
+    X0, Y0, X1, Y1 = 640, 300, 1860, 930
+    out.append(f'<rect x="{X0}" y="{Y0}" width="{X1 - X0}" height="{Y1 - Y0}" rx="14" fill="#f5f9ff" '
+               f'stroke="{COL["ink"]}" stroke-width="1.5" stroke-dasharray="7,4"/>')
+    text(X0 + 20, Y0 + 30, 'the memory cell: one at each of the 49 grid positions, all with the same weights, '
+         'no connections between them', 15, anchor='start', weight='bold')
+    text(X0 + 20, Y0 + 52, 'it sees only its own position\'s 256 numbers of u, and keeps 16 small memories (one per head)',
+         12, anchor='start', fill='#424242')
+    line([(604, CY), (604, 560), (690, 560)])
+    text(610, 552, '256', 11, anchor='start', fill=COL['soft'])
+    box(690, 420, 64, 290, COL['lin'], ['1×1 conv 256 → 1,184', 'one matrix'], size=11, vertical=True)
+    sig = (('q', 445, 'query 16×24', 'L2'), ('k', 505, 'key 16×24', 'L2'), ('v', 565, 'value 16×24', None),
+           ('β', 625, 'write strength 16', 'σ'), ('α', 685, 'keep 16', 'σ(· + c_w)'))
+    for nm, y, desc, op in sig:
+        line([(754, y), (840, y)], arrow=op is None)
+        text(797, y - 7, desc, 10, fill=COL['soft'])
+        if op is None:
+            line([(840, y), (1000, y)])
+        else:
+            w_ = 44 if len(op) < 4 else 96
+            box(840, y - 15, w_, 30, COL['norm'] if op == 'L2' else COL['gate'], [op], size=11)
+            line([(840 + w_, y), (1000, y)])
+        text(990, y - 6, nm, 13, anchor='end', weight='bold')
+    text(842, 718, 'c_w: base window per head', 10.5, anchor='start', fill=COL['soft'])
+
+    MX, MY, MW, MH = 1000, 400, 500, 330   # the update and the read
+    box(MX, MY, MW, MH, COL['lmu'], [], rx=10)
+    text(MX + MW / 2, MY + 30, 'each head: a 24×24 memory S, every tick', 15, weight='bold')
+    steps = (('1  fade', 'S ← α · S', 'keep the share α, let the rest fade'),
+             ('2  look up', 'r = S k', 'what the memory now returns for key k'),
+             ('3  correct', 'S ← S + β (v − r) kᵀ', 'move that answer toward v, by β'),
+             ('4  read', 'y = S q', 'what the memory returns for query q'))
+    for i, (a_, b_, c_) in enumerate(steps):
+        yy = MY + 72 + 62 * i
+        text(MX + 24, yy, a_, 14, anchor='start', weight='bold')
+        text(MX + 150, yy, b_, 15, anchor='start')
+        text(MX + 150, yy + 20, c_, 11.5, anchor='start', fill='#424242')
+    flop(MX + 218, MY + MH + 56, 'S', '16 × 24×24 = 9,216 per position')
+    line([(MX + 330, MY + MH), (MX + 330, MY + MH + 79), (MX + 284, MY + MH + 79)])
+    text(MX + 338, MY + MH + 40, 'S (t)', 10.5, anchor='start', fill=COL['soft'])
+    line([(MX + 218, MY + MH + 79), (MX + 170, MY + MH + 79), (MX + 170, MY + MH + 4)], dash=True, color='#757575')
+    text(MX + 162, MY + MH + 40, 'S (t−1)', 10.5, anchor='end', fill=COL['soft'])
+    box(MX - 250, MY + MH + 60, 190, 44, '#ffffff', ['document start', 'S zeroed'], size=11, dash=True)
+    line([(MX - 60, MY + MH + 82), (MX + 30, MY + MH + 82), (MX + 30, MY + MH + 120), (MX + 250, MY + MH + 120),
+          (MX + 250, MY + MH + 104)], dash=True, color='#757575')
+
+    line([(MX + MW, 565), (1560, 565)])
+    text(1530, 557, '384', 10.5, fill=COL['soft'])
+    box(1560, 490, 64, 150, COL['lin'], ['1×1 conv 384 → 256'], size=11, vertical=True)
+    line([(1624, 565), (1800, 565), (1800, CY + 12)])
+    text(1636, 555, 'the memory\'s answer', 11, anchor='start', fill=COL['soft'])
+    text(1636, 584, '→ added to u', 11, anchor='start', fill=COL['soft'])
+    text(X0 + 20, Y1 - 50, 'weights: only the two 1×1 convs (and the convs above). S itself is state, not weights: written every '
+         'tick by the cell, learned through the 1×1 convs that feed it.', 12, anchor='start', fill='#424242')
+    text(X0 + 20, Y1 - 30, 'training runs a window\'s 256 ticks at once (a chunked scan, exact); the chip runs one tick at a '
+         'time and gets the same result.', 12, anchor='start', fill='#424242')
+
+    legend(30, 420, [(COL['cnn'], False, 'conv 3×3 + ReLU (no BatchNorm)'),
+                     (COL['lin'], False, 'conv 1×1 (a matrix applied at each position)'),
+                     (COL['norm'], False, 'L2: scaled to length 1 per head'),
+                     (COL['gate'], False, 'σ: sigmoid, a dial 0 … 1 · c_w: fixed per head, its base window (1 … 8,192 ticks)'),
+                     (COL['lmu'], False, 'memory update and read (linear in S)'),
+                     ('#ffffff', False, '(+) add')],
+           '(S: reset at each document start)', w=560)
+    out.append('</g>')
+    out.append('</svg>')
+
+
+def v813_patch(pane_c=True):
     """v813: v791's text patched to 7x7 / 7 x 7 convs / 16 heads / fixed ladder / sigmoid forget gate, and pane C
-    (the gate in detail) appended below panes A and B: 1920 x 3240."""
+    (the gate in detail) appended below panes A and B: 1920 x 3240. pane_c False (v820): the text and pane A's
+    shrink only, 1920 x 2160."""
     import math
     rep = [('9×9', '7×7'), ('81×21×24×24', '49×16×24×24'), ('H 21 heads', 'H 16 heads'),
            ('H = 21 heads', 'H = 16 heads'), ('per position: 21 heads × 24', 'per position: 16 heads × 24'),
@@ -1401,13 +1510,17 @@ def v813_patch():
         for x, y in rep:
             o = o.replace(x, y)
         out[i] = o
-    out[0] = out[0].replace('height="2160" viewBox="0 0 1920 2160"', 'height="3240" viewBox="0 0 1920 3240"')
-    out[2] = out[2].replace('height="2160"', 'height="3240"')
+    if pane_c:
+        out[0] = out[0].replace('height="2160" viewBox="0 0 1920 2160"', 'height="3240" viewBox="0 0 1920 3240"')
+        out[2] = out[2].replace('height="2160"', 'height="3240"')
     assert out[-1] == '</svg>'
     out.pop()
     sep = out.index('<line x1="0" y1="1080" x2="1920" y2="1080" stroke="#9e9e9e" stroke-width="2"/>')
     out.insert(sep, '</g>')               # pane A: 7 blocks are wider than the canvas; shrink it (not its title lines)
     out.insert(5, '<g transform="translate(30,96) scale(0.86) translate(-30,-96)">')
+    if not pane_c:
+        out.append('</svg>')
+        return
     # ── pane C: the forget gate ──────────────────────────────────────────────
     out.append('<line x1="0" y1="2160" x2="1920" y2="2160" stroke="#9e9e9e" stroke-width="2"/>')
     out.append('<g transform="translate(0,2160)">')

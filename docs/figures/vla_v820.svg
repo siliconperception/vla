@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="3240" viewBox="0 0 1920 3240" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="2160" viewBox="0 0 1920 2160" font-family="Helvetica, Arial, sans-serif">
 <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0,0 L 10,5 L 0,10 z" fill="#212121"/></marker><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#757575" stroke-width="1.2"/></pattern></defs>
-<rect width="1920" height="3240" fill="#ffffff"/>
+<rect width="1920" height="2160" fill="#ffffff"/>
 <text x="30" y="38" font-size="22" text-anchor="start" font-weight="bold" fill="#212121">VLA v820 — one clock tick (40 ms): a byte-level ConvDelta language model, 7 blocks of residual per-tick convs, each followed by a gated delta-rule memory per grid position</text>
 <text x="30" y="62" font-size="13" text-anchor="start" font-weight="normal" fill="#424242">A · the whole model.  --lm: text only · C 256 · 7×7 grid · 7 blocks · H 16 heads × d 24 per position · 25 Hz · 32.26M trainable · state 3,161,088 (no q/k/v conv) · input: this byte, one-hot, copied to every grid position · trained 256 ticks at a time, 16 rows, every document reset · SGD, lr ramped 0 → 1.0 over 1M steps, then held</text>
 <g transform="translate(30,96) scale(0.86) translate(-30,-96)">
@@ -264,453 +264,145 @@
 <line x1="0" y1="1080" x2="1920" y2="1080" stroke="#9e9e9e" stroke-width="2"/>
 <g transform="translate(0,1080)">
 <text x="30" y="46" font-size="22" text-anchor="start" font-weight="bold" fill="#212121">B · one block (all 7 have this structure, each with its own weights and memory)</text>
-<text x="30" y="70" font-size="13" text-anchor="start" font-weight="normal" fill="#424242">x: 256×7×7 per tick · H = 16 heads of d = 24 at each of the 49 positions · every operation is per position except the 3×3 convs · base windows w fixed per head: a log-spaced ladder 1 … 8,192 ticks over each block's 16 heads</text>
-<text x="40" y="320" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">x</text>
-<text x="40" y="350" font-size="10" text-anchor="start" font-weight="normal" fill="#616161">from below</text>
-<path d="M 60,330 L 110,330" fill="none" stroke="#212121" stroke-width="1.4"/>
-<circle cx="110" cy="330" r="3.2" fill="#212121"/>
-<path d="M 110,330 L 132,330" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="132" y="250" width="40" height="160" rx="3" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<text x="156.0" y="330.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 156.0 330.0)">conv 3×3 · ReLU</text>
-<path d="M 172,330 L 180,330" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="180" y="250" width="40" height="160" rx="3" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<text x="204.0" y="330.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 204.0 330.0)">conv 3×3 · ReLU</text>
-<path d="M 220,330 L 228,330" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="228" y="250" width="40" height="160" rx="3" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<text x="252.0" y="330.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 252.0 330.0)">conv 3×3 · ReLU</text>
-<path d="M 268,330 L 276,330" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="276" y="250" width="40" height="160" rx="3" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<text x="300.0" y="330.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 300.0 330.0)">conv 3×3 · ReLU</text>
-<path d="M 316,330 L 324,330" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="324" y="250" width="40" height="160" rx="3" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<text x="348.0" y="330.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 348.0 330.0)">conv 3×3 · ReLU</text>
-<path d="M 364,330 L 372,330" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="372" y="250" width="40" height="160" rx="3" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<text x="396.0" y="330.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 396.0 330.0)">conv 3×3 · ReLU</text>
-<path d="M 412,330 L 420,330" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="420" y="250" width="40" height="160" rx="3" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<text x="444.0" y="330.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 444.0 330.0)">conv 3×3 · ReLU</text>
-<path d="M 460,330 L 468,330" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="468" y="250" width="40" height="160" rx="3" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
-<text x="492.0" y="330.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 492.0 330.0)">1×1 conv (linear)</text>
-<path d="M 508,330 L 663,330" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 110,330 L 110,440 L 680,440 L 680,348" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<circle cx="680" cy="330" r="16" fill="#ffffff" stroke="#212121" stroke-width="1.3"/>
-<text x="680" y="337" font-size="20" text-anchor="middle" font-weight="bold" fill="#212121">+</text>
-<text x="562" y="458" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#616161">spatial mixing, per tick</text>
-<path d="M 696,330 L 740,330" fill="none" stroke="#212121" stroke-width="1.4"/>
-<circle cx="740" cy="330" r="3.2" fill="#212121"/>
-<text x="740" y="318" font-size="14" text-anchor="middle" font-weight="bold" fill="#212121">u</text>
-<path d="M 740,330 L 1702,330" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<circle cx="1720" cy="330" r="16" fill="#ffffff" stroke="#212121" stroke-width="1.3"/>
-<text x="1720" y="337" font-size="20" text-anchor="middle" font-weight="bold" fill="#212121">+</text>
-<path d="M 1736,330 L 1880,330" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<text x="1880" y="318" font-size="12" text-anchor="end" font-weight="bold" fill="#212121">x′ to the next block</text>
-<path d="M 740,330 L 740,730" fill="none" stroke="#212121" stroke-width="1.4"/>
-<path d="M 740,490 L 800,490" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="800" y="472" width="190" height="36" rx="3" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
-<text x="895.0" y="487.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">1×1 conv → q</text>
-<text x="895.0" y="501.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">query</text>
-<path d="M 990,490 L 1010,490" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="1010" y="477" width="40" height="26" rx="3" fill="#bcaaa4" stroke="#212121" stroke-width="1.2"/>
-<text x="1030.0" y="494.0" font-size="10" text-anchor="middle" font-weight="bold" fill="#212121">L2</text>
-<path d="M 740,550 L 800,550" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="800" y="532" width="190" height="36" rx="3" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
-<text x="895.0" y="547.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">1×1 conv → k</text>
-<text x="895.0" y="561.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">key</text>
-<path d="M 990,550 L 1010,550" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="1010" y="537" width="40" height="26" rx="3" fill="#bcaaa4" stroke="#212121" stroke-width="1.2"/>
-<text x="1030.0" y="554.0" font-size="10" text-anchor="middle" font-weight="bold" fill="#212121">L2</text>
-<path d="M 740,610 L 800,610" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="800" y="592" width="190" height="36" rx="3" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
-<text x="895.0" y="607.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">1×1 conv → v</text>
-<text x="895.0" y="621.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">value</text>
-<path d="M 740,670 L 800,670" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="800" y="652" width="190" height="36" rx="3" fill="#ff8a65" stroke="#212121" stroke-width="1.2"/>
-<text x="895.0" y="667.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">1×1 conv → β</text>
-<text x="895.0" y="681.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">write strength σ(·)</text>
-<path d="M 740,730 L 800,730" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="800" y="712" width="190" height="36" rx="3" fill="#ff8a65" stroke="#212121" stroke-width="1.2"/>
-<text x="895.0" y="727.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">1×1 conv → α</text>
-<text x="895.0" y="741.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">keep a = σ(g + c_w) · pane C</text>
-<text x="895" y="452" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#616161">per position: 16 heads × 24</text>
-<rect x="1110" y="520" width="300" height="240" rx="8" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
-<text x="1260.0" y="550" font-size="14" text-anchor="middle" font-weight="bold" fill="#212121">gated delta rule</text>
-<text x="1260.0" y="584" font-size="14" text-anchor="middle" font-weight="normal" fill="#212121">S ← α · S (I − β k kᵀ) + β v kᵀ</text>
-<text x="1260.0" y="616" font-size="11" text-anchor="middle" font-weight="normal" fill="#424242">erase what k pointed at, write v there,</text>
-<text x="1260.0" y="634" font-size="11" text-anchor="middle" font-weight="normal" fill="#424242">decay the rest by α</text>
-<text x="1260.0" y="666" font-size="11" text-anchor="middle" font-weight="normal" fill="#424242">per position, per head: d×d = 24×24</text>
-<text x="1260.0" y="684" font-size="11" text-anchor="middle" font-weight="normal" fill="#424242">about 3d² MACs each per tick</text>
-<text x="1260.0" y="718" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">no weights of its own: S is state (fast weights),</text>
-<text x="1260.0" y="736" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">learned only through the 1×1 convs feeding it</text>
-<path d="M 1050,550 L 1110,550" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 990,610 L 1110,610" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 990,670 L 1110,670" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 990,730 L 1110,730" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="1180" y="820" width="64" height="46" fill="#ffffff" stroke="#212121" stroke-width="1.3"/>
-<path d="M 1206,866 L 1212,859 L 1218,866" fill="none" stroke="#212121" stroke-width="1.1"/>
-<text x="1189" y="833" font-size="10" text-anchor="start" font-weight="normal" fill="#212121">Q</text>
-<text x="1235" y="833" font-size="10" text-anchor="end" font-weight="normal" fill="#212121">D</text>
-<text x="1212" y="850" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">S</text>
-<text x="1212" y="815" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#616161">49 × 16 × 24×24 = 451,584</text>
-<path d="M 1350,760 L 1350,843 L 1246,843" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 1180,836 L 1140,836 L 1140,762" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
-<text x="1144" y="860" font-size="10.5" text-anchor="start" font-weight="normal" fill="#616161">S (t−1)</text>
-<rect x="1440" y="470" width="110" height="40" rx="3" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
-<text x="1495.0" y="494.0" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">read  S q</text>
-<path d="M 1050,490 L 1080,490 L 1080,440 L 1495,440 L 1495,468" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 1410,640 L 1495,640 L 1495,512" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<text x="1418" y="632" font-size="10.5" text-anchor="start" font-weight="normal" fill="#616161">S (t)</text>
-<rect x="1580" y="470" width="80" height="40" rx="3" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
-<text x="1620.0" y="494.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">1×1 out</text>
-<path d="M 1550,490 L 1580,490" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 1660,490 L 1720,490 L 1720,348" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<text x="1726" y="420" font-size="13" text-anchor="start" font-weight="bold" fill="#212121">y</text>
-<rect x="800" y="790" width="190" height="50" rx="3" fill="#ffffff" stroke="#212121" stroke-width="1.2" stroke-dasharray="5,3"/>
-<text x="895.0" y="812.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">document start</text>
-<text x="895.0" y="826.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">S zeroed</text>
-<path d="M 895,790 L 895,750" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
-<rect x="1530" y="600" width="360" height="420" rx="8" fill="#fafafa" stroke="#bdbdbd"/>
-<text x="1548" y="628" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">training vs inference</text>
-<text x="1548" y="656" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">Training: everything before Δ runs on all</text>
-<text x="1548" y="681" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">256 ticks of a window (16 rows) at once.</text>
-<text x="1548" y="706" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">q, k, v, β, α for the window go to a</text>
-<text x="1548" y="731" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">chunked scan (the WY form of the delta</text>
-<text x="1548" y="756" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">rule, Yang et al. 2024), giving every S q</text>
-<text x="1548" y="781" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">exactly. The state carries on between</text>
-<text x="1548" y="806" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">windows; the gradient stops at a window's start.</text>
-<text x="1548" y="831" font-size="12" text-anchor="start" font-weight="normal" fill="#424242"></text>
-<text x="1548" y="856" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">Inference: one tick at a time. Per block it</text>
-<text x="1548" y="881" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">holds S, and does</text>
-<text x="1548" y="906" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">the convs, five 1×1 projections and</text>
-<text x="1548" y="931" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">49 × 16 small 24×24 updates and reads.</text>
-<text x="1548" y="956" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">Same results as training, by construction.</text>
-<rect x="30" y="560" width="640" height="304" rx="8" fill="#fafafa" stroke="#bdbdbd"/>
-<text x="48" y="586" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">Legend</text>
-<rect x="48" y="608" width="26" height="18" rx="2" fill="#bcaaa4" stroke="#212121" stroke-width="1.2"/>
-<text x="86" y="621" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">L2: q, k scaled to unit length per head (keeps S bounded)</text>
-<rect x="48" y="636" width="26" height="18" rx="2" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<text x="86" y="649" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">conv 3×3 + ReLU (no BatchNorm; He init, bias 0)</text>
-<rect x="48" y="664" width="26" height="18" rx="2" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
-<text x="86" y="677" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">conv 1×1 (linear): q, k, v, out</text>
-<rect x="48" y="692" width="26" height="18" rx="2" fill="#ff8a65" stroke="#212121" stroke-width="1.2"/>
-<text x="86" y="705" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">gates: β = σ(g_β); keep α = σ(g_α + c_w), c_w = logit(e^(−1/w)), w fixed per head</text>
-<rect x="48" y="720" width="26" height="18" rx="2" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
-<text x="86" y="733" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">delta-rule update / read (linear in S)</text>
-<rect x="48" y="748" width="26" height="18" rx="2" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
-<text x="86" y="761" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">(+) residual add</text>
-<rect x="48" y="778" width="64" height="46" fill="#ffffff" stroke="#212121" stroke-width="1.3"/>
-<path d="M 74,824 L 80,817 L 86,824" fill="none" stroke="#212121" stroke-width="1.1"/>
-<text x="57" y="791" font-size="10" text-anchor="start" font-weight="normal" fill="#212121">Q</text>
-<text x="103" y="791" font-size="10" text-anchor="end" font-weight="normal" fill="#212121">D</text>
-<text x="80" y="808" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121"></text>
-<text x="80" y="773" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#616161"></text>
-<text x="124" y="798" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">D flip-flop register, clocked every tick</text>
-<text x="124" y="814" font-size="11" text-anchor="start" font-weight="normal" fill="#616161">(S: reset at each document start)</text>
-<path d="M 48,846 L 80,846" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<text x="86" y="850" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">data / state path</text>
-<path d="M 250,846 L 282,846" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
-<text x="288" y="850" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">old state into the update</text>
-</g>
-<line x1="0" y1="2160" x2="1920" y2="2160" stroke="#9e9e9e" stroke-width="2"/>
-<g transform="translate(0,2160)">
-<text x="30" y="46" font-size="22" text-anchor="start" font-weight="bold" fill="#212121">C · the forget gate (--cd_gate_sig): the keep fraction α as a plain sigmoid, the same shape as the write gate β</text>
-<text x="30" y="70" font-size="13" text-anchor="start" font-weight="normal" fill="#424242">per tick, per grid position, per head: S ← α · S (I − β k kᵀ) + β v kᵀ · α = the share of the memory kept this tick, β = how strongly this tick is written · the memory window τ = −1 / ln α ticks (what is left after τ ticks: 1/e)</text>
-<text x="40" y="200" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">u</text>
-<text x="40" y="216" font-size="10" text-anchor="start" font-weight="normal" fill="#616161">256×7×7 (the block's</text>
-<text x="40" y="228" font-size="10" text-anchor="start" font-weight="normal" fill="#616161">convs, after the skip)</text>
-<path d="M 40,250 L 100,250" fill="none" stroke="#212121" stroke-width="1.4"/>
-<circle cx="100" cy="250" r="3.2" fill="#212121"/>
-<path d="M 100,250 L 100,350 L 140,350" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 100,250 L 140,250" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="140" y="224" width="150" height="52" rx="3" fill="#ff8a65" stroke="#212121" stroke-width="1.2"/>
-<text x="215.0" y="247.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">1×1 conv 256 → 16</text>
-<text x="215.0" y="261.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">g_α: one per head</text>
-<path d="M 290,250 L 382,250" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<text x="336" y="242" font-size="11" text-anchor="middle" font-weight="normal" fill="#616161">g_α</text>
-<circle cx="392" cy="250" r="10" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
-<text x="392" y="255" font-size="13" text-anchor="middle" font-weight="bold" fill="#212121">+</text>
-<rect x="312" y="118" width="160" height="58" rx="3" fill="#e0e0e0" stroke="#212121" stroke-width="1.2"/>
-<text x="392.0" y="144.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">c_w = logit(e^(−1/w))</text>
-<text x="392.0" y="158.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">fixed per head, no weights</text>
-<text x="392" y="106" font-size="10" text-anchor="middle" font-weight="normal" fill="#616161">w: base window of the head (ladder 1 … 8,192)</text>
-<path d="M 392,176 L 392,238" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<path d="M 402,250 L 470,250" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<rect x="470" y="224" width="110" height="52" rx="3" fill="#ff8a65" stroke="#212121" stroke-width="1.2"/>
-<text x="525.0" y="246.0" font-size="13" text-anchor="middle" font-weight="bold" fill="#212121">σ</text>
-<text x="525.0" y="262.0" font-size="11.5" text-anchor="middle" font-weight="normal" fill="#424242">sigmoid</text>
-<path d="M 580,250 L 660,250" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<text x="620" y="242" font-size="11" text-anchor="middle" font-weight="normal" fill="#616161">α ∈ (0, 1)</text>
-<rect x="140" y="324" width="150" height="52" rx="3" fill="#ff8a65" stroke="#212121" stroke-width="1.2"/>
-<text x="215.0" y="347.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">1×1 conv 256 → 16</text>
-<text x="215.0" y="361.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">g_β: one per head</text>
-<path d="M 290,350 L 470,350" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<text x="380" y="342" font-size="11" text-anchor="middle" font-weight="normal" fill="#616161">g_β</text>
-<rect x="470" y="324" width="110" height="52" rx="3" fill="#ff8a65" stroke="#212121" stroke-width="1.2"/>
-<text x="525.0" y="346.0" font-size="13" text-anchor="middle" font-weight="bold" fill="#212121">σ</text>
-<text x="525.0" y="362.0" font-size="11.5" text-anchor="middle" font-weight="normal" fill="#424242">sigmoid</text>
-<path d="M 580,350 L 660,350" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<text x="620" y="342" font-size="11" text-anchor="middle" font-weight="normal" fill="#616161">β ∈ (0, 1)</text>
-<rect x="660" y="200" width="250" height="200" rx="3" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
-<text x="785.0" y="274.0" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">gated delta rule</text>
-<text x="785.0" y="289.0" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#424242">S ← α · S (I − β k kᵀ) + β v kᵀ</text>
-<text x="785.0" y="304.0" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#424242"></text>
-<text x="785.0" y="319.0" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#424242">α: keep (forget the rest)</text>
-<text x="785.0" y="334.0" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#424242">β: write strength</text>
-<text x="140" y="412" font-size="11.5" text-anchor="start" font-weight="normal" fill="#424242">the two gates now have one form: a 1×1 conv, then a sigmoid. c_w only slides the forget gate's curve so that</text>
-<text x="140" y="430" font-size="11.5" text-anchor="start" font-weight="normal" fill="#424242">g_α = 0 puts the head exactly at its base window w (α = e^(−1/w), τ = w), the same starting point as before.</text>
-<rect x="30" y="454" width="900" height="130" rx="6" fill="#fafafa" stroke="#9e9e9e" stroke-width="1.2" stroke-dasharray="5,3"/>
-<text x="46" y="478" font-size="13" text-anchor="start" font-weight="bold" fill="#616161">before (the default gate, v804 … v812):  ln α = −(2/w) · σ(g_α)  →  τ = w / (2 σ(g_α))</text>
-<text x="46" y="502" font-size="12" text-anchor="start" font-weight="normal" fill="#616161">• the window can grow without limit (σ → 0) but can never get shorter than w/2 (σ → 1): a floor.</text>
-<text x="46" y="521" font-size="12" text-anchor="start" font-weight="normal" fill="#616161">• at the floor σ is flat, so the gate gets no gradient: in v811 at 4.85M, 35 of 112 heads sat there on nearly every tick.</text>
-<text x="46" y="540" font-size="12" text-anchor="start" font-weight="normal" fill="#616161">• --cd_gate_z (v812) multiplied in e^z to lift the floor; --cd_gate_sig replaces the formula: no floor, no ceiling,</text>
-<text x="46" y="559" font-size="12" text-anchor="start" font-weight="normal" fill="#616161">  τ from a fraction of a tick (α → 0, forget all) to unbounded (α → 1, keep all), and for long windows τ ≈ w · e^(g_α).</text>
-<rect x="1030" y="130" width="620" height="380" fill="#ffffff" stroke="#212121" stroke-width="1"/>
-<text x="1340.0" y="118" font-size="13" text-anchor="middle" font-weight="bold" fill="#212121">the gates' outputs: one S-curve, the forget gate's slid left by c_w per head</text>
-<text x="1340.0" y="548" font-size="11.5" text-anchor="middle" font-weight="normal" fill="#424242">gate input g (the 1×1 conv's output for that head)</text>
-<text x="982" y="320.0" font-size="11.5" text-anchor="middle" font-weight="normal" fill="#424242" transform="rotate(-90 982 320.0)">gate output, 0 … 1</text>
-<line x1="1030.0" y1="510" x2="1030.0" y2="515" stroke="#212121"/>
-<text x="1030.0" y="529" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">-14</text>
-<line x1="1092.0" y1="510" x2="1092.0" y2="515" stroke="#212121"/>
-<text x="1092.0" y="529" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">-12</text>
-<line x1="1154.0" y1="510" x2="1154.0" y2="515" stroke="#212121"/>
-<text x="1154.0" y="529" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">-10</text>
-<line x1="1216.0" y1="510" x2="1216.0" y2="515" stroke="#212121"/>
-<text x="1216.0" y="529" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">-8</text>
-<line x1="1278.0" y1="510" x2="1278.0" y2="515" stroke="#212121"/>
-<text x="1278.0" y="529" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">-6</text>
-<line x1="1340.0" y1="510" x2="1340.0" y2="515" stroke="#212121"/>
-<text x="1340.0" y="529" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">-4</text>
-<line x1="1402.0" y1="510" x2="1402.0" y2="515" stroke="#212121"/>
-<text x="1402.0" y="529" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">-2</text>
-<line x1="1464.0" y1="510" x2="1464.0" y2="515" stroke="#212121"/>
-<text x="1464.0" y="529" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">0</text>
-<line x1="1526.0" y1="510" x2="1526.0" y2="515" stroke="#212121"/>
-<text x="1526.0" y="529" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">+2</text>
-<line x1="1588.0" y1="510" x2="1588.0" y2="515" stroke="#212121"/>
-<text x="1588.0" y="529" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">+4</text>
-<line x1="1650.0" y1="510" x2="1650.0" y2="515" stroke="#212121"/>
-<text x="1650.0" y="529" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">+6</text>
-<line x1="1030" y1="510" x2="1650" y2="510" stroke="#eeeeee"/>
-<line x1="1025" y1="510" x2="1030" y2="510" stroke="#212121"/>
-<text x="1022" y="514" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">0</text>
-<line x1="1030" y1="415.0" x2="1650" y2="415.0" stroke="#eeeeee"/>
-<line x1="1025" y1="415.0" x2="1030" y2="415.0" stroke="#212121"/>
-<text x="1022" y="419.0" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">0.25</text>
-<line x1="1030" y1="320.0" x2="1650" y2="320.0" stroke="#eeeeee"/>
-<line x1="1025" y1="320.0" x2="1030" y2="320.0" stroke="#212121"/>
-<text x="1022" y="324.0" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">0.5</text>
-<line x1="1030" y1="225.0" x2="1650" y2="225.0" stroke="#eeeeee"/>
-<line x1="1025" y1="225.0" x2="1030" y2="225.0" stroke="#212121"/>
-<text x="1022" y="229.0" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">0.75</text>
-<line x1="1030" y1="130" x2="1650" y2="130" stroke="#eeeeee"/>
-<line x1="1025" y1="130" x2="1030" y2="130" stroke="#212121"/>
-<text x="1022" y="134" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">1</text>
-<line x1="1464.0" y1="130" x2="1464.0" y2="510" stroke="#9e9e9e" stroke-dasharray="3,3"/>
-<path d="M 1030.0,510.0 L 1032.6,510.0 L 1035.2,510.0 L 1037.8,510.0 L 1040.3,510.0 L 1042.9,510.0 L 1045.5,510.0 L 1048.1,510.0 L 1050.7,510.0 L 1053.2,510.0 L 1055.8,510.0 L 1058.4,510.0 L 1061.0,510.0 L 1063.6,510.0 L 1066.2,510.0 L 1068.8,510.0 L 1071.3,510.0 L 1073.9,510.0 L 1076.5,510.0 L 1079.1,510.0 L 1081.7,510.0 L 1084.2,510.0 L 1086.8,510.0 L 1089.4,510.0 L 1092.0,510.0 L 1094.6,510.0 L 1097.2,510.0 L 1099.8,510.0 L 1102.3,510.0 L 1104.9,510.0 L 1107.5,510.0 L 1110.1,510.0 L 1112.7,510.0 L 1115.2,510.0 L 1117.8,510.0 L 1120.4,510.0 L 1123.0,510.0 L 1125.6,510.0 L 1128.2,510.0 L 1130.8,510.0 L 1133.3,510.0 L 1135.9,510.0 L 1138.5,510.0 L 1141.1,510.0 L 1143.7,510.0 L 1146.2,510.0 L 1148.8,510.0 L 1151.4,510.0 L 1154.0,510.0 L 1156.6,510.0 L 1159.2,510.0 L 1161.8,510.0 L 1164.3,510.0 L 1166.9,510.0 L 1169.5,510.0 L 1172.1,510.0 L 1174.7,510.0 L 1177.2,510.0 L 1179.8,510.0 L 1182.4,510.0 L 1185.0,510.0 L 1187.6,509.9 L 1190.2,509.9 L 1192.8,509.9 L 1195.3,509.9 L 1197.9,509.9 L 1200.5,509.9 L 1203.1,509.9 L 1205.7,509.9 L 1208.2,509.9 L 1210.8,509.9 L 1213.4,509.9 L 1216.0,509.9 L 1218.6,509.9 L 1221.2,509.8 L 1223.8,509.8 L 1226.3,509.8 L 1228.9,509.8 L 1231.5,509.8 L 1234.1,509.8 L 1236.7,509.8 L 1239.2,509.7 L 1241.8,509.7 L 1244.4,509.7 L 1247.0,509.7 L 1249.6,509.6 L 1252.2,509.6 L 1254.8,509.6 L 1257.3,509.5 L 1259.9,509.5 L 1262.5,509.4 L 1265.1,509.4 L 1267.7,509.3 L 1270.2,509.3 L 1272.8,509.2 L 1275.4,509.1 L 1278.0,509.1 L 1280.6,509.0 L 1283.2,508.9 L 1285.8,508.8 L 1288.3,508.7 L 1290.9,508.6 L 1293.5,508.5 L 1296.1,508.3 L 1298.7,508.2 L 1301.2,508.0 L 1303.8,507.8 L 1306.4,507.7 L 1309.0,507.5 L 1311.6,507.2 L 1314.2,507.0 L 1316.8,506.7 L 1319.3,506.5 L 1321.9,506.2 L 1324.5,505.8 L 1327.1,505.5 L 1329.7,505.1 L 1332.2,504.7 L 1334.8,504.2 L 1337.4,503.7 L 1340.0,503.2 L 1342.6,502.6 L 1345.2,502.0 L 1347.8,501.3 L 1350.3,500.5 L 1352.9,499.7 L 1355.5,498.9 L 1358.1,497.9 L 1360.7,496.9 L 1363.2,495.8 L 1365.8,494.6 L 1368.4,493.4 L 1371.0,492.0 L 1373.6,490.5 L 1376.2,488.9 L 1378.8,487.2 L 1381.3,485.3 L 1383.9,483.3 L 1386.5,481.2 L 1389.1,478.9 L 1391.7,476.4 L 1394.2,473.8 L 1396.8,470.9 L 1399.4,467.9 L 1402.0,464.7 L 1404.6,461.3 L 1407.2,457.6 L 1409.8,453.7 L 1412.3,449.6 L 1414.9,445.3 L 1417.5,440.7 L 1420.1,435.8 L 1422.7,430.7 L 1425.2,425.4 L 1427.8,419.8 L 1430.4,413.9 L 1433.0,407.8 L 1435.6,401.5 L 1438.2,394.9 L 1440.8,388.1 L 1443.3,381.1 L 1445.9,373.9 L 1448.5,366.5 L 1451.1,359.0 L 1453.7,351.4 L 1456.2,343.6 L 1458.8,335.8 L 1461.4,327.9 L 1464.0,320.0 L 1466.6,312.1 L 1469.2,304.2 L 1471.8,296.4 L 1474.3,288.6 L 1476.9,281.0 L 1479.5,273.5 L 1482.1,266.1 L 1484.7,258.9 L 1487.2,251.9 L 1489.8,245.1 L 1492.4,238.5 L 1495.0,232.2 L 1497.6,226.1 L 1500.2,220.2 L 1502.8,214.6 L 1505.3,209.3 L 1507.9,204.2 L 1510.5,199.3 L 1513.1,194.7 L 1515.7,190.4 L 1518.2,186.3 L 1520.8,182.4 L 1523.4,178.7 L 1526.0,175.3 L 1528.6,172.1 L 1531.2,169.1 L 1533.8,166.2 L 1536.3,163.6 L 1538.9,161.1 L 1541.5,158.8 L 1544.1,156.7 L 1546.7,154.7 L 1549.2,152.8 L 1551.8,151.1 L 1554.4,149.5 L 1557.0,148.0 L 1559.6,146.6 L 1562.2,145.4 L 1564.8,144.2 L 1567.3,143.1 L 1569.9,142.1 L 1572.5,141.1 L 1575.1,140.3 L 1577.7,139.5 L 1580.2,138.7 L 1582.8,138.0 L 1585.4,137.4 L 1588.0,136.8 L 1590.6,136.3 L 1593.2,135.8 L 1595.8,135.3 L 1598.3,134.9 L 1600.9,134.5 L 1603.5,134.2 L 1606.1,133.8 L 1608.7,133.5 L 1611.2,133.3 L 1613.8,133.0 L 1616.4,132.8 L 1619.0,132.5 L 1621.6,132.3 L 1624.2,132.2 L 1626.8,132.0 L 1629.3,131.8 L 1631.9,131.7 L 1634.5,131.5 L 1637.1,131.4 L 1639.7,131.3 L 1642.2,131.2 L 1644.8,131.1 L 1647.4,131.0 L 1650.0,130.9" fill="none" stroke="#ff8a65" stroke-width="2.6" stroke-dasharray="7,4"/>
-<path d="M 1030.0,510.0 L 1032.6,510.0 L 1035.2,510.0 L 1037.8,510.0 L 1040.3,510.0 L 1042.9,510.0 L 1045.5,510.0 L 1048.1,510.0 L 1050.7,510.0 L 1053.2,510.0 L 1055.8,510.0 L 1058.4,510.0 L 1061.0,510.0 L 1063.6,510.0 L 1066.2,510.0 L 1068.8,510.0 L 1071.3,510.0 L 1073.9,510.0 L 1076.5,510.0 L 1079.1,510.0 L 1081.7,510.0 L 1084.2,510.0 L 1086.8,510.0 L 1089.4,510.0 L 1092.0,510.0 L 1094.6,510.0 L 1097.2,510.0 L 1099.8,510.0 L 1102.3,510.0 L 1104.9,510.0 L 1107.5,510.0 L 1110.1,510.0 L 1112.7,510.0 L 1115.2,510.0 L 1117.8,510.0 L 1120.4,510.0 L 1123.0,510.0 L 1125.6,510.0 L 1128.2,510.0 L 1130.8,510.0 L 1133.3,510.0 L 1135.9,510.0 L 1138.5,510.0 L 1141.1,510.0 L 1143.7,510.0 L 1146.2,510.0 L 1148.8,510.0 L 1151.4,510.0 L 1154.0,510.0 L 1156.6,510.0 L 1159.2,510.0 L 1161.8,510.0 L 1164.3,510.0 L 1166.9,510.0 L 1169.5,510.0 L 1172.1,510.0 L 1174.7,510.0 L 1177.2,510.0 L 1179.8,510.0 L 1182.4,510.0 L 1185.0,510.0 L 1187.6,510.0 L 1190.2,510.0 L 1192.8,510.0 L 1195.3,510.0 L 1197.9,510.0 L 1200.5,510.0 L 1203.1,510.0 L 1205.7,509.9 L 1208.2,509.9 L 1210.8,509.9 L 1213.4,509.9 L 1216.0,509.9 L 1218.6,509.9 L 1221.2,509.9 L 1223.8,509.9 L 1226.3,509.9 L 1228.9,509.9 L 1231.5,509.9 L 1234.1,509.9 L 1236.7,509.9 L 1239.2,509.8 L 1241.8,509.8 L 1244.4,509.8 L 1247.0,509.8 L 1249.6,509.8 L 1252.2,509.8 L 1254.8,509.7 L 1257.3,509.7 L 1259.9,509.7 L 1262.5,509.7 L 1265.1,509.6 L 1267.7,509.6 L 1270.2,509.6 L 1272.8,509.5 L 1275.4,509.5 L 1278.0,509.5 L 1280.6,509.4 L 1283.2,509.4 L 1285.8,509.3 L 1288.3,509.2 L 1290.9,509.2 L 1293.5,509.1 L 1296.1,509.0 L 1298.7,508.9 L 1301.2,508.8 L 1303.8,508.7 L 1306.4,508.6 L 1309.0,508.5 L 1311.6,508.4 L 1314.2,508.2 L 1316.8,508.1 L 1319.3,507.9 L 1321.9,507.8 L 1324.5,507.6 L 1327.1,507.3 L 1329.7,507.1 L 1332.2,506.9 L 1334.8,506.6 L 1337.4,506.3 L 1340.0,506.0 L 1342.6,505.6 L 1345.2,505.3 L 1347.8,504.9 L 1350.3,504.4 L 1352.9,504.0 L 1355.5,503.4 L 1358.1,502.9 L 1360.7,502.3 L 1363.2,501.6 L 1365.8,500.9 L 1368.4,500.1 L 1371.0,499.3 L 1373.6,498.4 L 1376.2,497.4 L 1378.8,496.4 L 1381.3,495.2 L 1383.9,494.0 L 1386.5,492.7 L 1389.1,491.2 L 1391.7,489.7 L 1394.2,488.0 L 1396.8,486.2 L 1399.4,484.3 L 1402.0,482.3 L 1404.6,480.0 L 1407.2,477.7 L 1409.8,475.1 L 1412.3,472.4 L 1414.9,469.4 L 1417.5,466.3 L 1420.1,463.0 L 1422.7,459.5 L 1425.2,455.7 L 1427.8,451.7 L 1430.4,447.5 L 1433.0,443.0 L 1435.6,438.3 L 1438.2,433.3 L 1440.8,428.1 L 1443.3,422.6 L 1445.9,416.8 L 1448.5,410.9 L 1451.1,404.6 L 1453.7,398.2 L 1456.2,391.5 L 1458.8,384.6 L 1461.4,377.5 L 1464.0,370.2 L 1466.6,362.8 L 1469.2,355.2 L 1471.8,347.5 L 1474.3,339.7 L 1476.9,331.8 L 1479.5,323.9 L 1482.1,316.0 L 1484.7,308.1 L 1487.2,300.2 L 1489.8,292.5 L 1492.4,284.8 L 1495.0,277.2 L 1497.6,269.7 L 1500.2,262.5 L 1502.8,255.4 L 1505.3,248.5 L 1507.9,241.8 L 1510.5,235.3 L 1513.1,229.1 L 1515.7,223.1 L 1518.2,217.4 L 1520.8,211.9 L 1523.4,206.7 L 1526.0,201.7 L 1528.6,197.0 L 1531.2,192.5 L 1533.8,188.3 L 1536.3,184.3 L 1538.9,180.5 L 1541.5,177.0 L 1544.1,173.6 L 1546.7,170.5 L 1549.2,167.6 L 1551.8,164.9 L 1554.4,162.3 L 1557.0,159.9 L 1559.6,157.7 L 1562.2,155.7 L 1564.8,153.7 L 1567.3,151.9 L 1569.9,150.3 L 1572.5,148.7 L 1575.1,147.3 L 1577.7,146.0 L 1580.2,144.8 L 1582.8,143.6 L 1585.4,142.6 L 1588.0,141.6 L 1590.6,140.7 L 1593.2,139.9 L 1595.8,139.1 L 1598.3,138.4 L 1600.9,137.7 L 1603.5,137.1 L 1606.1,136.6 L 1608.7,136.0 L 1611.2,135.6 L 1613.8,135.1 L 1616.4,134.7 L 1619.0,134.3 L 1621.6,134.0 L 1624.2,133.7 L 1626.8,133.4 L 1629.3,133.1 L 1631.9,132.9 L 1634.5,132.6 L 1637.1,132.4 L 1639.7,132.2 L 1642.2,132.1 L 1644.8,131.9 L 1647.4,131.8 L 1650.0,131.6" fill="none" stroke="#0288d1" stroke-width="2.2"/>
-<circle cx="1464.0" cy="370.2058123548519" r="4.5" fill="#0288d1" stroke="#212121"/>
-<path d="M 1030.0,510.0 L 1032.6,510.0 L 1035.2,510.0 L 1037.8,510.0 L 1040.3,510.0 L 1042.9,510.0 L 1045.5,510.0 L 1048.1,510.0 L 1050.7,510.0 L 1053.2,510.0 L 1055.8,510.0 L 1058.4,509.9 L 1061.0,509.9 L 1063.6,509.9 L 1066.2,509.9 L 1068.8,509.9 L 1071.3,509.9 L 1073.9,509.9 L 1076.5,509.9 L 1079.1,509.9 L 1081.7,509.9 L 1084.2,509.9 L 1086.8,509.9 L 1089.4,509.9 L 1092.0,509.9 L 1094.6,509.8 L 1097.2,509.8 L 1099.8,509.8 L 1102.3,509.8 L 1104.9,509.8 L 1107.5,509.8 L 1110.1,509.7 L 1112.7,509.7 L 1115.2,509.7 L 1117.8,509.7 L 1120.4,509.6 L 1123.0,509.6 L 1125.6,509.6 L 1128.2,509.5 L 1130.8,509.5 L 1133.3,509.4 L 1135.9,509.4 L 1138.5,509.3 L 1141.1,509.3 L 1143.7,509.2 L 1146.2,509.1 L 1148.8,509.1 L 1151.4,509.0 L 1154.0,508.9 L 1156.6,508.8 L 1159.2,508.7 L 1161.8,508.6 L 1164.3,508.5 L 1166.9,508.3 L 1169.5,508.2 L 1172.1,508.0 L 1174.7,507.9 L 1177.2,507.7 L 1179.8,507.5 L 1182.4,507.3 L 1185.0,507.0 L 1187.6,506.8 L 1190.2,506.5 L 1192.8,506.2 L 1195.3,505.9 L 1197.9,505.5 L 1200.5,505.2 L 1203.1,504.7 L 1205.7,504.3 L 1208.2,503.8 L 1210.8,503.3 L 1213.4,502.7 L 1216.0,502.1 L 1218.6,501.4 L 1221.2,500.7 L 1223.8,499.9 L 1226.3,499.0 L 1228.9,498.1 L 1231.5,497.1 L 1234.1,496.0 L 1236.7,494.9 L 1239.2,493.6 L 1241.8,492.2 L 1244.4,490.8 L 1247.0,489.2 L 1249.6,487.5 L 1252.2,485.7 L 1254.8,483.7 L 1257.3,481.6 L 1259.9,479.3 L 1262.5,476.9 L 1265.1,474.3 L 1267.7,471.5 L 1270.2,468.5 L 1272.8,465.3 L 1275.4,461.9 L 1278.0,458.3 L 1280.6,454.5 L 1283.2,450.4 L 1285.8,446.1 L 1288.3,441.6 L 1290.9,436.8 L 1293.5,431.7 L 1296.1,426.4 L 1298.7,420.8 L 1301.2,415.0 L 1303.8,409.0 L 1306.4,402.7 L 1309.0,396.1 L 1311.6,389.4 L 1314.2,382.4 L 1316.8,375.3 L 1319.3,367.9 L 1321.9,360.4 L 1324.5,352.8 L 1327.1,345.1 L 1329.7,337.3 L 1332.2,329.4 L 1334.8,321.5 L 1337.4,313.6 L 1340.0,305.7 L 1342.6,297.8 L 1345.2,290.1 L 1347.8,282.4 L 1350.3,274.9 L 1352.9,267.5 L 1355.5,260.2 L 1358.1,253.2 L 1360.7,246.4 L 1363.2,239.8 L 1365.8,233.4 L 1368.4,227.2 L 1371.0,221.3 L 1373.6,215.7 L 1376.2,210.3 L 1378.8,205.1 L 1381.3,200.2 L 1383.9,195.6 L 1386.5,191.2 L 1389.1,187.0 L 1391.7,183.1 L 1394.2,179.4 L 1396.8,175.9 L 1399.4,172.7 L 1402.0,169.6 L 1404.6,166.7 L 1407.2,164.1 L 1409.8,161.6 L 1412.3,159.2 L 1414.9,157.1 L 1417.5,155.1 L 1420.1,153.2 L 1422.7,151.4 L 1425.2,149.8 L 1427.8,148.3 L 1430.4,146.9 L 1433.0,145.6 L 1435.6,144.4 L 1438.2,143.3 L 1440.8,142.3 L 1443.3,141.3 L 1445.9,140.4 L 1448.5,139.6 L 1451.1,138.9 L 1453.7,138.2 L 1456.2,137.5 L 1458.8,136.9 L 1461.4,136.4 L 1464.0,135.9 L 1466.6,135.4 L 1469.2,135.0 L 1471.8,134.6 L 1474.3,134.2 L 1476.9,133.9 L 1479.5,133.6 L 1482.1,133.3 L 1484.7,133.0 L 1487.2,132.8 L 1489.8,132.6 L 1492.4,132.4 L 1495.0,132.2 L 1497.6,132.0 L 1500.2,131.9 L 1502.8,131.7 L 1505.3,131.6 L 1507.9,131.4 L 1510.5,131.3 L 1513.1,131.2 L 1515.7,131.1 L 1518.2,131.0 L 1520.8,131.0 L 1523.4,130.9 L 1526.0,130.8 L 1528.6,130.7 L 1531.2,130.7 L 1533.8,130.6 L 1536.3,130.6 L 1538.9,130.5 L 1541.5,130.5 L 1544.1,130.5 L 1546.7,130.4 L 1549.2,130.4 L 1551.8,130.4 L 1554.4,130.3 L 1557.0,130.3 L 1559.6,130.3 L 1562.2,130.3 L 1564.8,130.2 L 1567.3,130.2 L 1569.9,130.2 L 1572.5,130.2 L 1575.1,130.2 L 1577.7,130.2 L 1580.2,130.1 L 1582.8,130.1 L 1585.4,130.1 L 1588.0,130.1 L 1590.6,130.1 L 1593.2,130.1 L 1595.8,130.1 L 1598.3,130.1 L 1600.9,130.1 L 1603.5,130.1 L 1606.1,130.1 L 1608.7,130.1 L 1611.2,130.1 L 1613.8,130.0 L 1616.4,130.0 L 1619.0,130.0 L 1621.6,130.0 L 1624.2,130.0 L 1626.8,130.0 L 1629.3,130.0 L 1631.9,130.0 L 1634.5,130.0 L 1637.1,130.0 L 1639.7,130.0 L 1642.2,130.0 L 1644.8,130.0 L 1647.4,130.0 L 1650.0,130.0" fill="none" stroke="#f9a825" stroke-width="2.2"/>
-<circle cx="1464.0" cy="135.8913539379448" r="4.5" fill="#f9a825" stroke="#212121"/>
-<path d="M 1030.0,507.4 L 1032.6,507.2 L 1035.2,507.0 L 1037.8,506.7 L 1040.3,506.4 L 1042.9,506.1 L 1045.5,505.8 L 1048.1,505.4 L 1050.7,505.0 L 1053.2,504.6 L 1055.8,504.1 L 1058.4,503.6 L 1061.0,503.1 L 1063.6,502.5 L 1066.2,501.9 L 1068.8,501.2 L 1071.3,500.4 L 1073.9,499.6 L 1076.5,498.7 L 1079.1,497.8 L 1081.7,496.8 L 1084.2,495.7 L 1086.8,494.5 L 1089.4,493.2 L 1092.0,491.8 L 1094.6,490.3 L 1097.2,488.7 L 1099.8,486.9 L 1102.3,485.1 L 1104.9,483.0 L 1107.5,480.9 L 1110.1,478.6 L 1112.7,476.1 L 1115.2,473.4 L 1117.8,470.6 L 1120.4,467.5 L 1123.0,464.3 L 1125.6,460.8 L 1128.2,457.1 L 1130.8,453.2 L 1133.3,449.1 L 1135.9,444.7 L 1138.5,440.1 L 1141.1,435.2 L 1143.7,430.0 L 1146.2,424.7 L 1148.8,419.0 L 1151.4,413.1 L 1154.0,407.0 L 1156.6,400.6 L 1159.2,394.0 L 1161.8,387.2 L 1164.3,380.2 L 1166.9,372.9 L 1169.5,365.6 L 1172.1,358.0 L 1174.7,350.4 L 1177.2,342.6 L 1179.8,334.8 L 1182.4,326.9 L 1185.0,319.0 L 1187.6,311.1 L 1190.2,303.2 L 1192.8,295.4 L 1195.3,287.6 L 1197.9,280.0 L 1200.5,272.5 L 1203.1,265.2 L 1205.7,258.0 L 1208.2,251.0 L 1210.8,244.2 L 1213.4,237.7 L 1216.0,231.4 L 1218.6,225.3 L 1221.2,219.5 L 1223.8,213.9 L 1226.3,208.6 L 1228.9,203.5 L 1231.5,198.7 L 1234.1,194.1 L 1236.7,189.8 L 1239.2,185.7 L 1241.8,181.9 L 1244.4,178.3 L 1247.0,174.9 L 1249.6,171.7 L 1252.2,168.7 L 1254.8,165.9 L 1257.3,163.3 L 1259.9,160.8 L 1262.5,158.5 L 1265.1,156.4 L 1267.7,154.4 L 1270.2,152.6 L 1272.8,150.9 L 1275.4,149.3 L 1278.0,147.8 L 1280.6,146.5 L 1283.2,145.2 L 1285.8,144.0 L 1288.3,143.0 L 1290.9,141.9 L 1293.5,141.0 L 1296.1,140.2 L 1298.7,139.4 L 1301.2,138.6 L 1303.8,138.0 L 1306.4,137.3 L 1309.0,136.8 L 1311.6,136.2 L 1314.2,135.7 L 1316.8,135.3 L 1319.3,134.9 L 1321.9,134.5 L 1324.5,134.1 L 1327.1,133.8 L 1329.7,133.5 L 1332.2,133.2 L 1334.8,133.0 L 1337.4,132.7 L 1340.0,132.5 L 1342.6,132.3 L 1345.2,132.1 L 1347.8,132.0 L 1350.3,131.8 L 1352.9,131.7 L 1355.5,131.5 L 1358.1,131.4 L 1360.7,131.3 L 1363.2,131.2 L 1365.8,131.1 L 1368.4,131.0 L 1371.0,130.9 L 1373.6,130.9 L 1376.2,130.8 L 1378.8,130.7 L 1381.3,130.7 L 1383.9,130.6 L 1386.5,130.6 L 1389.1,130.5 L 1391.7,130.5 L 1394.2,130.4 L 1396.8,130.4 L 1399.4,130.4 L 1402.0,130.3 L 1404.6,130.3 L 1407.2,130.3 L 1409.8,130.3 L 1412.3,130.2 L 1414.9,130.2 L 1417.5,130.2 L 1420.1,130.2 L 1422.7,130.2 L 1425.2,130.2 L 1427.8,130.1 L 1430.4,130.1 L 1433.0,130.1 L 1435.6,130.1 L 1438.2,130.1 L 1440.8,130.1 L 1443.3,130.1 L 1445.9,130.1 L 1448.5,130.1 L 1451.1,130.1 L 1453.7,130.1 L 1456.2,130.1 L 1458.8,130.1 L 1461.4,130.1 L 1464.0,130.0 L 1466.6,130.0 L 1469.2,130.0 L 1471.8,130.0 L 1474.3,130.0 L 1476.9,130.0 L 1479.5,130.0 L 1482.1,130.0 L 1484.7,130.0 L 1487.2,130.0 L 1489.8,130.0 L 1492.4,130.0 L 1495.0,130.0 L 1497.6,130.0 L 1500.2,130.0 L 1502.8,130.0 L 1505.3,130.0 L 1507.9,130.0 L 1510.5,130.0 L 1513.1,130.0 L 1515.7,130.0 L 1518.2,130.0 L 1520.8,130.0 L 1523.4,130.0 L 1526.0,130.0 L 1528.6,130.0 L 1531.2,130.0 L 1533.8,130.0 L 1536.3,130.0 L 1538.9,130.0 L 1541.5,130.0 L 1544.1,130.0 L 1546.7,130.0 L 1549.2,130.0 L 1551.8,130.0 L 1554.4,130.0 L 1557.0,130.0 L 1559.6,130.0 L 1562.2,130.0 L 1564.8,130.0 L 1567.3,130.0 L 1569.9,130.0 L 1572.5,130.0 L 1575.1,130.0 L 1577.7,130.0 L 1580.2,130.0 L 1582.8,130.0 L 1585.4,130.0 L 1588.0,130.0 L 1590.6,130.0 L 1593.2,130.0 L 1595.8,130.0 L 1598.3,130.0 L 1600.9,130.0 L 1603.5,130.0 L 1606.1,130.0 L 1608.7,130.0 L 1611.2,130.0 L 1613.8,130.0 L 1616.4,130.0 L 1619.0,130.0 L 1621.6,130.0 L 1624.2,130.0 L 1626.8,130.0 L 1629.3,130.0 L 1631.9,130.0 L 1634.5,130.0 L 1637.1,130.0 L 1639.7,130.0 L 1642.2,130.0 L 1644.8,130.0 L 1647.4,130.0 L 1650.0,130.0" fill="none" stroke="#c2185b" stroke-width="2.2"/>
-<circle cx="1464.0" cy="130.0463838876446" r="4.5" fill="#c2185b" stroke="#212121"/>
-<text x="1668" y="140" font-size="12" text-anchor="start" font-weight="bold" fill="#212121">α = σ(g_α + c_w):</text>
-<path d="M 1668.0,166.0 L 1698.0,166.0" fill="none" stroke="#c2185b" stroke-width="2.2"/>
-<text x="1706" y="170" font-size="11.5" text-anchor="start" font-weight="normal" fill="#212121">w = 8,192 ticks</text>
-<text x="1706" y="186" font-size="10.5" text-anchor="start" font-weight="normal" fill="#616161">c_w = +9.01</text>
-<path d="M 1668.0,208.0 L 1698.0,208.0" fill="none" stroke="#f9a825" stroke-width="2.2"/>
-<text x="1706" y="212" font-size="11.5" text-anchor="start" font-weight="normal" fill="#212121">w = 64 ticks</text>
-<text x="1706" y="228" font-size="10.5" text-anchor="start" font-weight="normal" fill="#616161">c_w = +4.15</text>
-<path d="M 1668.0,250.0 L 1698.0,250.0" fill="none" stroke="#0288d1" stroke-width="2.2"/>
-<text x="1706" y="254" font-size="11.5" text-anchor="start" font-weight="normal" fill="#212121">w = 1 tick</text>
-<text x="1706" y="270" font-size="10.5" text-anchor="start" font-weight="normal" fill="#616161">c_w = -0.54</text>
-<path d="M 1668.0,298.0 L 1698.0,298.0" fill="none" stroke="#ff8a65" stroke-width="2.6" stroke-dasharray="7,4"/>
-<text x="1706" y="302" font-size="11.5" text-anchor="start" font-weight="normal" fill="#212121">β = σ(g_β)</text>
-<text x="1706" y="318" font-size="10.5" text-anchor="start" font-weight="normal" fill="#616161">write strength, no shift</text>
-<text x="1668" y="354" font-size="10.5" text-anchor="start" font-weight="normal" fill="#424242">dots: g = 0, each head at</text>
-<text x="1668" y="371" font-size="10.5" text-anchor="start" font-weight="normal" fill="#424242">its base window,</text>
-<text x="1668" y="388" font-size="10.5" text-anchor="start" font-weight="normal" fill="#424242">α = e^(−1/w), τ = w</text>
-<text x="1668" y="405" font-size="10.5" text-anchor="start" font-weight="normal" fill="#424242"></text>
-<text x="1668" y="422" font-size="10.5" text-anchor="start" font-weight="normal" fill="#424242">positive g: keep more,</text>
-<text x="1668" y="439" font-size="10.5" text-anchor="start" font-weight="normal" fill="#424242">longer window;</text>
-<text x="1668" y="456" font-size="10.5" text-anchor="start" font-weight="normal" fill="#424242">negative g: forget faster.</text>
-<rect x="110" y="640" width="760" height="360" fill="#ffffff" stroke="#212121" stroke-width="1"/>
-<text x="490.0" y="628" font-size="13" text-anchor="middle" font-weight="bold" fill="#212121">the memory window τ: new (solid) vs before (dashed)</text>
-<text x="490.0" y="1038" font-size="11.5" text-anchor="middle" font-weight="normal" fill="#424242">gate input g_α</text>
-<text x="62" y="820.0" font-size="11.5" text-anchor="middle" font-weight="normal" fill="#424242" transform="rotate(-90 62 820.0)">τ, ticks (log)</text>
-<line x1="110.0" y1="1000" x2="110.0" y2="1005" stroke="#212121"/>
-<text x="110.0" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">-10</text>
-<line x1="186.0" y1="1000" x2="186.0" y2="1005" stroke="#212121"/>
-<text x="186.0" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">-8</text>
-<line x1="262.0" y1="1000" x2="262.0" y2="1005" stroke="#212121"/>
-<text x="262.0" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">-6</text>
-<line x1="338.0" y1="1000" x2="338.0" y2="1005" stroke="#212121"/>
-<text x="338.0" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">-4</text>
-<line x1="414.0" y1="1000" x2="414.0" y2="1005" stroke="#212121"/>
-<text x="414.0" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">-2</text>
-<line x1="490.0" y1="1000" x2="490.0" y2="1005" stroke="#212121"/>
-<text x="490.0" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">0</text>
-<line x1="566.0" y1="1000" x2="566.0" y2="1005" stroke="#212121"/>
-<text x="566.0" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">+2</text>
-<line x1="642.0" y1="1000" x2="642.0" y2="1005" stroke="#212121"/>
-<text x="642.0" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">+4</text>
-<line x1="718.0" y1="1000" x2="718.0" y2="1005" stroke="#212121"/>
-<text x="718.0" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">+6</text>
-<line x1="794.0" y1="1000" x2="794.0" y2="1005" stroke="#212121"/>
-<text x="794.0" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">+8</text>
-<line x1="870.0" y1="1000" x2="870.0" y2="1005" stroke="#212121"/>
-<text x="870.0" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">+10</text>
-<line x1="110" y1="1000.0" x2="870" y2="1000.0" stroke="#eeeeee"/>
-<line x1="105" y1="1000.0" x2="110" y2="1000.0" stroke="#212121"/>
-<text x="102" y="1004.0" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">0.1</text>
-<line x1="110" y1="948.5714285714286" x2="870" y2="948.5714285714286" stroke="#eeeeee"/>
-<line x1="105" y1="948.5714285714286" x2="110" y2="948.5714285714286" stroke="#212121"/>
-<text x="102" y="952.5714285714286" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">1</text>
-<line x1="110" y1="897.1428571428571" x2="870" y2="897.1428571428571" stroke="#eeeeee"/>
-<line x1="105" y1="897.1428571428571" x2="110" y2="897.1428571428571" stroke="#212121"/>
-<text x="102" y="901.1428571428571" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">10</text>
-<line x1="110" y1="845.7142857142858" x2="870" y2="845.7142857142858" stroke="#eeeeee"/>
-<line x1="105" y1="845.7142857142858" x2="110" y2="845.7142857142858" stroke="#212121"/>
-<text x="102" y="849.7142857142858" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">100</text>
-<line x1="110" y1="794.2857142857143" x2="870" y2="794.2857142857143" stroke="#eeeeee"/>
-<line x1="105" y1="794.2857142857143" x2="110" y2="794.2857142857143" stroke="#212121"/>
-<text x="102" y="798.2857142857143" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">1K</text>
-<line x1="110" y1="742.8571428571429" x2="870" y2="742.8571428571429" stroke="#eeeeee"/>
-<line x1="105" y1="742.8571428571429" x2="110" y2="742.8571428571429" stroke="#212121"/>
-<text x="102" y="746.8571428571429" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">10K</text>
-<line x1="110" y1="691.4285714285714" x2="870" y2="691.4285714285714" stroke="#eeeeee"/>
-<line x1="105" y1="691.4285714285714" x2="110" y2="691.4285714285714" stroke="#212121"/>
-<text x="102" y="695.4285714285714" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">100K</text>
-<line x1="110" y1="640.0" x2="870" y2="640.0" stroke="#eeeeee"/>
-<line x1="105" y1="640.0" x2="110" y2="640.0" stroke="#212121"/>
-<text x="102" y="644.0" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">1M</text>
-<path d="M 110.0,1000.0 L 113.2,1000.0 L 116.3,1000.0 L 119.5,1000.0 L 122.7,1000.0 L 125.8,1000.0 L 129.0,1000.0 L 132.2,999.9 L 135.3,999.7 L 138.5,999.5 L 141.7,999.3 L 144.8,999.1 L 148.0,999.0 L 151.2,998.8 L 154.3,998.6 L 157.5,998.4 L 160.7,998.2 L 163.8,998.0 L 167.0,997.7 L 170.2,997.5 L 173.3,997.3 L 176.5,997.1 L 179.7,996.9 L 182.8,996.7 L 186.0,996.5 L 189.2,996.3 L 192.3,996.0 L 195.5,995.8 L 198.7,995.6 L 201.8,995.4 L 205.0,995.1 L 208.2,994.9 L 211.3,994.7 L 214.5,994.4 L 217.7,994.2 L 220.8,993.9 L 224.0,993.7 L 227.2,993.5 L 230.3,993.2 L 233.5,992.9 L 236.7,992.7 L 239.8,992.4 L 243.0,992.2 L 246.2,991.9 L 249.3,991.6 L 252.5,991.4 L 255.7,991.1 L 258.8,990.8 L 262.0,990.5 L 265.2,990.2 L 268.3,989.9 L 271.5,989.7 L 274.7,989.4 L 277.8,989.1 L 281.0,988.8 L 284.2,988.4 L 287.3,988.1 L 290.5,987.8 L 293.7,987.5 L 296.8,987.2 L 300.0,986.8 L 303.2,986.5 L 306.3,986.2 L 309.5,985.8 L 312.7,985.5 L 315.8,985.1 L 319.0,984.7 L 322.2,984.4 L 325.3,984.0 L 328.5,983.6 L 331.7,983.2 L 334.8,982.8 L 338.0,982.4 L 341.2,982.0 L 344.3,981.6 L 347.5,981.2 L 350.7,980.7 L 353.8,980.3 L 357.0,979.9 L 360.2,979.4 L 363.3,978.9 L 366.5,978.5 L 369.7,978.0 L 372.8,977.5 L 376.0,977.0 L 379.2,976.5 L 382.3,976.0 L 385.5,975.4 L 388.7,974.9 L 391.8,974.3 L 395.0,973.8 L 398.2,973.2 L 401.3,972.6 L 404.5,972.0 L 407.7,971.3 L 410.8,970.7 L 414.0,970.1 L 417.2,969.4 L 420.3,968.7 L 423.5,968.0 L 426.7,967.3 L 429.8,966.6 L 433.0,965.8 L 436.2,965.0 L 439.3,964.2 L 442.5,963.4 L 445.7,962.6 L 448.8,961.8 L 452.0,960.9 L 455.2,960.0 L 458.3,959.1 L 461.5,958.1 L 464.7,957.2 L 467.8,956.2 L 471.0,955.2 L 474.2,954.1 L 477.3,953.1 L 480.5,952.0 L 483.7,950.9 L 486.8,949.7 L 490.0,948.6 L 493.2,947.4 L 496.3,946.2 L 499.5,944.9 L 502.7,943.7 L 505.8,942.4 L 509.0,941.0 L 512.2,939.7 L 515.3,938.3 L 518.5,936.9 L 521.7,935.5 L 524.8,934.1 L 528.0,932.6 L 531.2,931.2 L 534.3,929.6 L 537.5,928.1 L 540.7,926.6 L 543.8,925.0 L 547.0,923.4 L 550.2,921.8 L 553.3,920.2 L 556.5,918.6 L 559.7,916.9 L 562.8,915.3 L 566.0,913.6 L 569.2,911.9 L 572.3,910.2 L 575.5,908.5 L 578.7,906.8 L 581.8,905.1 L 585.0,903.3 L 588.2,901.6 L 591.3,899.8 L 594.5,898.1 L 597.7,896.3 L 600.8,894.5 L 604.0,892.7 L 607.2,890.9 L 610.3,889.1 L 613.5,887.3 L 616.7,885.5 L 619.8,883.7 L 623.0,881.9 L 626.2,880.1 L 629.3,878.3 L 632.5,876.5 L 635.7,874.6 L 638.8,872.8 L 642.0,871.0 L 645.2,869.1 L 648.3,867.3 L 651.5,865.5 L 654.7,863.6 L 657.8,861.8 L 661.0,859.9 L 664.2,858.1 L 667.3,856.3 L 670.5,854.4 L 673.7,852.6 L 676.8,850.7 L 680.0,848.9 L 683.2,847.0 L 686.3,845.2 L 689.5,843.3 L 692.7,841.4 L 695.8,839.6 L 699.0,837.7 L 702.2,835.9 L 705.3,834.0 L 708.5,832.2 L 711.7,830.3 L 714.8,828.5 L 718.0,826.6 L 721.2,824.7 L 724.3,822.9 L 727.5,821.0 L 730.7,819.2 L 733.8,817.3 L 737.0,815.5 L 740.2,813.6 L 743.3,811.7 L 746.5,809.9 L 749.7,808.0 L 752.8,806.2 L 756.0,804.3 L 759.2,802.4 L 762.3,800.6 L 765.5,798.7 L 768.7,796.9 L 771.8,795.0 L 775.0,793.1 L 778.2,791.3 L 781.3,789.4 L 784.5,787.6 L 787.7,785.7 L 790.8,783.8 L 794.0,782.0 L 797.2,780.1 L 800.3,778.3 L 803.5,776.4 L 806.7,774.5 L 809.8,772.7 L 813.0,770.8 L 816.2,768.9 L 819.3,767.1 L 822.5,765.2 L 825.7,763.4 L 828.8,761.5 L 832.0,759.6 L 835.2,757.8 L 838.3,755.9 L 841.5,754.1 L 844.7,752.2 L 847.8,750.3 L 851.0,748.5 L 854.2,746.6 L 857.3,744.8 L 860.5,742.9 L 863.7,741.0 L 866.8,739.2 L 870.0,737.3" fill="none" stroke="#0288d1" stroke-width="2.2"/>
-<path d="M 110.0,740.7 L 113.2,742.6 L 116.3,744.4 L 119.5,746.3 L 122.7,748.1 L 125.8,750.0 L 129.0,751.9 L 132.2,753.7 L 135.3,755.6 L 138.5,757.5 L 141.7,759.3 L 144.8,761.2 L 148.0,763.0 L 151.2,764.9 L 154.3,766.8 L 157.5,768.6 L 160.7,770.5 L 163.8,772.3 L 167.0,774.2 L 170.2,776.1 L 173.3,777.9 L 176.5,779.8 L 179.7,781.6 L 182.8,783.5 L 186.0,785.4 L 189.2,787.2 L 192.3,789.1 L 195.5,790.9 L 198.7,792.8 L 201.8,794.7 L 205.0,796.5 L 208.2,798.4 L 211.3,800.2 L 214.5,802.1 L 217.7,804.0 L 220.8,805.8 L 224.0,807.7 L 227.2,809.5 L 230.3,811.4 L 233.5,813.3 L 236.7,815.1 L 239.8,817.0 L 243.0,818.8 L 246.2,820.7 L 249.3,822.6 L 252.5,824.4 L 255.7,826.3 L 258.8,828.1 L 262.0,830.0 L 265.2,831.8 L 268.3,833.7 L 271.5,835.6 L 274.7,837.4 L 277.8,839.3 L 281.0,841.1 L 284.2,843.0 L 287.3,844.8 L 290.5,846.7 L 293.7,848.5 L 296.8,850.4 L 300.0,852.2 L 303.2,854.1 L 306.3,855.9 L 309.5,857.8 L 312.7,859.6 L 315.8,861.5 L 319.0,863.3 L 322.2,865.1 L 325.3,867.0 L 328.5,868.8 L 331.7,870.6 L 334.8,872.5 L 338.0,874.3 L 341.2,876.1 L 344.3,878.0 L 347.5,879.8 L 350.7,881.6 L 353.8,883.4 L 357.0,885.2 L 360.2,887.0 L 363.3,888.8 L 366.5,890.6 L 369.7,892.4 L 372.8,894.2 L 376.0,896.0 L 379.2,897.7 L 382.3,899.5 L 385.5,901.2 L 388.7,903.0 L 391.8,904.7 L 395.0,906.5 L 398.2,908.2 L 401.3,909.9 L 404.5,911.6 L 407.7,913.2 L 410.8,914.9 L 414.0,916.5 L 417.2,918.2 L 420.3,919.8 L 423.5,921.4 L 426.7,923.0 L 429.8,924.5 L 433.0,926.1 L 436.2,927.6 L 439.3,929.0 L 442.5,930.5 L 445.7,931.9 L 448.8,933.3 L 452.0,934.7 L 455.2,936.1 L 458.3,937.4 L 461.5,938.7 L 464.7,939.9 L 467.8,941.1 L 471.0,942.3 L 474.2,943.4 L 477.3,944.5 L 480.5,945.6 L 483.7,946.6 L 486.8,947.6 L 490.0,948.6 L 493.2,949.5 L 496.3,950.4 L 499.5,951.2 L 502.7,952.0 L 505.8,952.7 L 509.0,953.5 L 512.2,954.1 L 515.3,954.8 L 518.5,955.4 L 521.7,956.0 L 524.8,956.5 L 528.0,957.1 L 531.2,957.5 L 534.3,958.0 L 537.5,958.4 L 540.7,958.8 L 543.8,959.2 L 547.0,959.6 L 550.2,959.9 L 553.3,960.2 L 556.5,960.5 L 559.7,960.7 L 562.8,961.0 L 566.0,961.2 L 569.2,961.4 L 572.3,961.6 L 575.5,961.8 L 578.7,962.0 L 581.8,962.1 L 585.0,962.3 L 588.2,962.4 L 591.3,962.6 L 594.5,962.7 L 597.7,962.8 L 600.8,962.9 L 604.0,963.0 L 607.2,963.1 L 610.3,963.1 L 613.5,963.2 L 616.7,963.3 L 619.8,963.3 L 623.0,963.4 L 626.2,963.4 L 629.3,963.5 L 632.5,963.5 L 635.7,963.6 L 638.8,963.6 L 642.0,963.6 L 645.2,963.7 L 648.3,963.7 L 651.5,963.7 L 654.7,963.8 L 657.8,963.8 L 661.0,963.8 L 664.2,963.8 L 667.3,963.8 L 670.5,963.9 L 673.7,963.9 L 676.8,963.9 L 680.0,963.9 L 683.2,963.9 L 686.3,963.9 L 689.5,963.9 L 692.7,963.9 L 695.8,964.0 L 699.0,964.0 L 702.2,964.0 L 705.3,964.0 L 708.5,964.0 L 711.7,964.0 L 714.8,964.0 L 718.0,964.0 L 721.2,964.0 L 724.3,964.0 L 727.5,964.0 L 730.7,964.0 L 733.8,964.0 L 737.0,964.0 L 740.2,964.0 L 743.3,964.0 L 746.5,964.0 L 749.7,964.0 L 752.8,964.0 L 756.0,964.0 L 759.2,964.0 L 762.3,964.0 L 765.5,964.0 L 768.7,964.0 L 771.8,964.0 L 775.0,964.0 L 778.2,964.0 L 781.3,964.0 L 784.5,964.0 L 787.7,964.0 L 790.8,964.0 L 794.0,964.0 L 797.2,964.0 L 800.3,964.0 L 803.5,964.0 L 806.7,964.0 L 809.8,964.0 L 813.0,964.0 L 816.2,964.0 L 819.3,964.0 L 822.5,964.0 L 825.7,964.0 L 828.8,964.0 L 832.0,964.1 L 835.2,964.1 L 838.3,964.1 L 841.5,964.1 L 844.7,964.1 L 847.8,964.1 L 851.0,964.1 L 854.2,964.1 L 857.3,964.1 L 860.5,964.1 L 863.7,964.1 L 866.8,964.1 L 870.0,964.1" fill="none" stroke="#0288d1" stroke-width="1.8" stroke-dasharray="6,4"/>
-<line x1="110" y1="964.0529712055762" x2="870" y2="964.0529712055762" stroke="#0288d1" stroke-width="0.8" stroke-dasharray="1,3"/>
-<text x="864" y="978.0529712055762" font-size="10" text-anchor="end" font-weight="normal" fill="#0288d1">old floor w/2 = 0.5</text>
-<path d="M 110.0,988.0 L 113.2,987.7 L 116.3,987.4 L 119.5,987.1 L 122.7,986.7 L 125.8,986.4 L 129.0,986.0 L 132.2,985.7 L 135.3,985.3 L 138.5,985.0 L 141.7,984.6 L 144.8,984.2 L 148.0,983.9 L 151.2,983.5 L 154.3,983.1 L 157.5,982.7 L 160.7,982.3 L 163.8,981.9 L 167.0,981.5 L 170.2,981.0 L 173.3,980.6 L 176.5,980.2 L 179.7,979.7 L 182.8,979.3 L 186.0,978.8 L 189.2,978.3 L 192.3,977.8 L 195.5,977.3 L 198.7,976.8 L 201.8,976.3 L 205.0,975.8 L 208.2,975.3 L 211.3,974.7 L 214.5,974.1 L 217.7,973.6 L 220.8,973.0 L 224.0,972.4 L 227.2,971.8 L 230.3,971.2 L 233.5,970.5 L 236.7,969.9 L 239.8,969.2 L 243.0,968.5 L 246.2,967.8 L 249.3,967.1 L 252.5,966.3 L 255.7,965.6 L 258.8,964.8 L 262.0,964.0 L 265.2,963.2 L 268.3,962.3 L 271.5,961.5 L 274.7,960.6 L 277.8,959.7 L 281.0,958.8 L 284.2,957.8 L 287.3,956.9 L 290.5,955.9 L 293.7,954.9 L 296.8,953.8 L 300.0,952.7 L 303.2,951.6 L 306.3,950.5 L 309.5,949.4 L 312.7,948.2 L 315.8,947.0 L 319.0,945.8 L 322.2,944.5 L 325.3,943.3 L 328.5,942.0 L 331.7,940.6 L 334.8,939.3 L 338.0,937.9 L 341.2,936.5 L 344.3,935.1 L 347.5,933.6 L 350.7,932.2 L 353.8,930.7 L 357.0,929.2 L 360.2,927.6 L 363.3,926.1 L 366.5,924.5 L 369.7,922.9 L 372.8,921.3 L 376.0,919.7 L 379.2,918.1 L 382.3,916.4 L 385.5,914.8 L 388.7,913.1 L 391.8,911.4 L 395.0,909.7 L 398.2,908.0 L 401.3,906.3 L 404.5,904.5 L 407.7,902.8 L 410.8,901.0 L 414.0,899.3 L 417.2,897.5 L 420.3,895.7 L 423.5,894.0 L 426.7,892.2 L 429.8,890.4 L 433.0,888.6 L 436.2,886.8 L 439.3,885.0 L 442.5,883.2 L 445.7,881.4 L 448.8,879.5 L 452.0,877.7 L 455.2,875.9 L 458.3,874.1 L 461.5,872.2 L 464.7,870.4 L 467.8,868.6 L 471.0,866.7 L 474.2,864.9 L 477.3,863.1 L 480.5,861.2 L 483.7,859.4 L 486.8,857.5 L 490.0,855.7 L 493.2,853.8 L 496.3,852.0 L 499.5,850.1 L 502.7,848.3 L 505.8,846.4 L 509.0,844.6 L 512.2,842.7 L 515.3,840.9 L 518.5,839.0 L 521.7,837.2 L 524.8,835.3 L 528.0,833.5 L 531.2,831.6 L 534.3,829.7 L 537.5,827.9 L 540.7,826.0 L 543.8,824.2 L 547.0,822.3 L 550.2,820.5 L 553.3,818.6 L 556.5,816.7 L 559.7,814.9 L 562.8,813.0 L 566.0,811.2 L 569.2,809.3 L 572.3,807.4 L 575.5,805.6 L 578.7,803.7 L 581.8,801.9 L 585.0,800.0 L 588.2,798.1 L 591.3,796.3 L 594.5,794.4 L 597.7,792.6 L 600.8,790.7 L 604.0,788.8 L 607.2,787.0 L 610.3,785.1 L 613.5,783.3 L 616.7,781.4 L 619.8,779.5 L 623.0,777.7 L 626.2,775.8 L 629.3,774.0 L 632.5,772.1 L 635.7,770.2 L 638.8,768.4 L 642.0,766.5 L 645.2,764.7 L 648.3,762.8 L 651.5,760.9 L 654.7,759.1 L 657.8,757.2 L 661.0,755.3 L 664.2,753.5 L 667.3,751.6 L 670.5,749.8 L 673.7,747.9 L 676.8,746.0 L 680.0,744.2 L 683.2,742.3 L 686.3,740.5 L 689.5,738.6 L 692.7,736.7 L 695.8,734.9 L 699.0,733.0 L 702.2,731.2 L 705.3,729.3 L 708.5,727.4 L 711.7,725.6 L 714.8,723.7 L 718.0,721.8 L 721.2,720.0 L 724.3,718.1 L 727.5,716.3 L 730.7,714.4 L 733.8,712.5 L 737.0,710.7 L 740.2,708.8 L 743.3,707.0 L 746.5,705.1 L 749.7,703.2 L 752.8,701.4 L 756.0,699.5 L 759.2,697.6 L 762.3,695.8 L 765.5,693.9 L 768.7,692.1 L 771.8,690.2 L 775.0,688.3 L 778.2,686.5 L 781.3,684.6 L 784.5,682.8 L 787.7,680.9 L 790.8,679.0 L 794.0,677.2 L 797.2,675.3 L 800.3,673.5 L 803.5,671.6 L 806.7,669.7 L 809.8,667.9 L 813.0,666.0 L 816.2,664.1 L 819.3,662.3 L 822.5,660.4 L 825.7,658.6 L 828.8,656.7 L 832.0,654.8 L 835.2,653.0 L 838.3,651.1 L 841.5,649.3 L 844.7,647.4 L 847.8,645.5 L 851.0,643.7 L 854.2,641.8 L 857.3,640.0 L 860.5,640.0 L 863.7,640.0 L 866.8,640.0 L 870.0,640.0" fill="none" stroke="#f9a825" stroke-width="2.2"/>
-<path d="M 110.0,647.8 L 113.2,649.7 L 116.3,651.5 L 119.5,653.4 L 122.7,655.3 L 125.8,657.1 L 129.0,659.0 L 132.2,660.8 L 135.3,662.7 L 138.5,664.6 L 141.7,666.4 L 144.8,668.3 L 148.0,670.1 L 151.2,672.0 L 154.3,673.9 L 157.5,675.7 L 160.7,677.6 L 163.8,679.4 L 167.0,681.3 L 170.2,683.2 L 173.3,685.0 L 176.5,686.9 L 179.7,688.8 L 182.8,690.6 L 186.0,692.5 L 189.2,694.3 L 192.3,696.2 L 195.5,698.1 L 198.7,699.9 L 201.8,701.8 L 205.0,703.6 L 208.2,705.5 L 211.3,707.4 L 214.5,709.2 L 217.7,711.1 L 220.8,712.9 L 224.0,714.8 L 227.2,716.7 L 230.3,718.5 L 233.5,720.4 L 236.7,722.2 L 239.8,724.1 L 243.0,726.0 L 246.2,727.8 L 249.3,729.7 L 252.5,731.5 L 255.7,733.4 L 258.8,735.2 L 262.0,737.1 L 265.2,739.0 L 268.3,740.8 L 271.5,742.7 L 274.7,744.5 L 277.8,746.4 L 281.0,748.2 L 284.2,750.1 L 287.3,751.9 L 290.5,753.8 L 293.7,755.6 L 296.8,757.5 L 300.0,759.3 L 303.2,761.2 L 306.3,763.0 L 309.5,764.9 L 312.7,766.7 L 315.8,768.6 L 319.0,770.4 L 322.2,772.2 L 325.3,774.1 L 328.5,775.9 L 331.7,777.8 L 334.8,779.6 L 338.0,781.4 L 341.2,783.2 L 344.3,785.1 L 347.5,786.9 L 350.7,788.7 L 353.8,790.5 L 357.0,792.3 L 360.2,794.1 L 363.3,795.9 L 366.5,797.7 L 369.7,799.5 L 372.8,801.3 L 376.0,803.1 L 379.2,804.8 L 382.3,806.6 L 385.5,808.4 L 388.7,810.1 L 391.8,811.8 L 395.0,813.6 L 398.2,815.3 L 401.3,817.0 L 404.5,818.7 L 407.7,820.3 L 410.8,822.0 L 414.0,823.7 L 417.2,825.3 L 420.3,826.9 L 423.5,828.5 L 426.7,830.1 L 429.8,831.6 L 433.0,833.2 L 436.2,834.7 L 439.3,836.2 L 442.5,837.6 L 445.7,839.1 L 448.8,840.5 L 452.0,841.8 L 455.2,843.2 L 458.3,844.5 L 461.5,845.8 L 464.7,847.0 L 467.8,848.2 L 471.0,849.4 L 474.2,850.5 L 477.3,851.7 L 480.5,852.7 L 483.7,853.7 L 486.8,854.7 L 490.0,855.7 L 493.2,856.6 L 496.3,857.5 L 499.5,858.3 L 502.7,859.1 L 505.8,859.9 L 509.0,860.6 L 512.2,861.3 L 515.3,861.9 L 518.5,862.5 L 521.7,863.1 L 524.8,863.7 L 528.0,864.2 L 531.2,864.7 L 534.3,865.1 L 537.5,865.5 L 540.7,865.9 L 543.8,866.3 L 547.0,866.7 L 550.2,867.0 L 553.3,867.3 L 556.5,867.6 L 559.7,867.9 L 562.8,868.1 L 566.0,868.3 L 569.2,868.5 L 572.3,868.7 L 575.5,868.9 L 578.7,869.1 L 581.8,869.3 L 585.0,869.4 L 588.2,869.5 L 591.3,869.7 L 594.5,869.8 L 597.7,869.9 L 600.8,870.0 L 604.0,870.1 L 607.2,870.2 L 610.3,870.2 L 613.5,870.3 L 616.7,870.4 L 619.8,870.4 L 623.0,870.5 L 626.2,870.6 L 629.3,870.6 L 632.5,870.6 L 635.7,870.7 L 638.8,870.7 L 642.0,870.8 L 645.2,870.8 L 648.3,870.8 L 651.5,870.8 L 654.7,870.9 L 657.8,870.9 L 661.0,870.9 L 664.2,870.9 L 667.3,871.0 L 670.5,871.0 L 673.7,871.0 L 676.8,871.0 L 680.0,871.0 L 683.2,871.0 L 686.3,871.0 L 689.5,871.0 L 692.7,871.1 L 695.8,871.1 L 699.0,871.1 L 702.2,871.1 L 705.3,871.1 L 708.5,871.1 L 711.7,871.1 L 714.8,871.1 L 718.0,871.1 L 721.2,871.1 L 724.3,871.1 L 727.5,871.1 L 730.7,871.1 L 733.8,871.1 L 737.0,871.1 L 740.2,871.1 L 743.3,871.1 L 746.5,871.1 L 749.7,871.1 L 752.8,871.1 L 756.0,871.1 L 759.2,871.1 L 762.3,871.1 L 765.5,871.1 L 768.7,871.1 L 771.8,871.2 L 775.0,871.2 L 778.2,871.2 L 781.3,871.2 L 784.5,871.2 L 787.7,871.2 L 790.8,871.2 L 794.0,871.2 L 797.2,871.2 L 800.3,871.2 L 803.5,871.2 L 806.7,871.2 L 809.8,871.2 L 813.0,871.2 L 816.2,871.2 L 819.3,871.2 L 822.5,871.2 L 825.7,871.2 L 828.8,871.2 L 832.0,871.2 L 835.2,871.2 L 838.3,871.2 L 841.5,871.2 L 844.7,871.2 L 847.8,871.2 L 851.0,871.2 L 854.2,871.2 L 857.3,871.2 L 860.5,871.2 L 863.7,871.2 L 866.8,871.2 L 870.0,871.2" fill="none" stroke="#f9a825" stroke-width="1.8" stroke-dasharray="6,4"/>
-<line x1="110" y1="871.1637154006905" x2="870" y2="871.1637154006905" stroke="#f9a825" stroke-width="0.8" stroke-dasharray="1,3"/>
-<text x="864" y="885.1637154006905" font-size="10" text-anchor="end" font-weight="normal" fill="#f9a825">old floor w/2 = 32</text>
-<path d="M 110.0,954.5 L 113.2,953.5 L 116.3,952.4 L 119.5,951.3 L 122.7,950.2 L 125.8,949.0 L 129.0,947.8 L 132.2,946.6 L 135.3,945.4 L 138.5,944.1 L 141.7,942.9 L 144.8,941.5 L 148.0,940.2 L 151.2,938.9 L 154.3,937.5 L 157.5,936.1 L 160.7,934.6 L 163.8,933.2 L 167.0,931.7 L 170.2,930.2 L 173.3,928.7 L 176.5,927.2 L 179.7,925.6 L 182.8,924.0 L 186.0,922.4 L 189.2,920.8 L 192.3,919.2 L 195.5,917.6 L 198.7,915.9 L 201.8,914.2 L 205.0,912.6 L 208.2,910.9 L 211.3,909.2 L 214.5,907.4 L 217.7,905.7 L 220.8,904.0 L 224.0,902.2 L 227.2,900.5 L 230.3,898.7 L 233.5,897.0 L 236.7,895.2 L 239.8,893.4 L 243.0,891.6 L 246.2,889.8 L 249.3,888.0 L 252.5,886.2 L 255.7,884.4 L 258.8,882.6 L 262.0,880.8 L 265.2,879.0 L 268.3,877.1 L 271.5,875.3 L 274.7,873.5 L 277.8,871.7 L 281.0,869.8 L 284.2,868.0 L 287.3,866.2 L 290.5,864.3 L 293.7,862.5 L 296.8,860.6 L 300.0,858.8 L 303.2,856.9 L 306.3,855.1 L 309.5,853.2 L 312.7,851.4 L 315.8,849.5 L 319.0,847.7 L 322.2,845.8 L 325.3,844.0 L 328.5,842.1 L 331.7,840.3 L 334.8,838.4 L 338.0,836.6 L 341.2,834.7 L 344.3,832.9 L 347.5,831.0 L 350.7,829.2 L 353.8,827.3 L 357.0,825.4 L 360.2,823.6 L 363.3,821.7 L 366.5,819.9 L 369.7,818.0 L 372.8,816.1 L 376.0,814.3 L 379.2,812.4 L 382.3,810.6 L 385.5,808.7 L 388.7,806.9 L 391.8,805.0 L 395.0,803.1 L 398.2,801.3 L 401.3,799.4 L 404.5,797.6 L 407.7,795.7 L 410.8,793.8 L 414.0,792.0 L 417.2,790.1 L 420.3,788.3 L 423.5,786.4 L 426.7,784.5 L 429.8,782.7 L 433.0,780.8 L 436.2,778.9 L 439.3,777.1 L 442.5,775.2 L 445.7,773.4 L 448.8,771.5 L 452.0,769.6 L 455.2,767.8 L 458.3,765.9 L 461.5,764.1 L 464.7,762.2 L 467.8,760.3 L 471.0,758.5 L 474.2,756.6 L 477.3,754.8 L 480.5,752.9 L 483.7,751.0 L 486.8,749.2 L 490.0,747.3 L 493.2,745.5 L 496.3,743.6 L 499.5,741.7 L 502.7,739.9 L 505.8,738.0 L 509.0,736.1 L 512.2,734.3 L 515.3,732.4 L 518.5,730.6 L 521.7,728.7 L 524.8,726.8 L 528.0,725.0 L 531.2,723.1 L 534.3,721.3 L 537.5,719.4 L 540.7,717.5 L 543.8,715.7 L 547.0,713.8 L 550.2,711.9 L 553.3,710.1 L 556.5,708.2 L 559.7,706.4 L 562.8,704.5 L 566.0,702.6 L 569.2,700.8 L 572.3,698.9 L 575.5,697.1 L 578.7,695.2 L 581.8,693.3 L 585.0,691.5 L 588.2,689.6 L 591.3,687.8 L 594.5,685.9 L 597.7,684.0 L 600.8,682.2 L 604.0,680.3 L 607.2,678.4 L 610.3,676.6 L 613.5,674.7 L 616.7,672.9 L 619.8,671.0 L 623.0,669.1 L 626.2,667.3 L 629.3,665.4 L 632.5,663.6 L 635.7,661.7 L 638.8,659.8 L 642.0,658.0 L 645.2,656.1 L 648.3,654.2 L 651.5,652.4 L 654.7,650.5 L 657.8,648.7 L 661.0,646.8 L 664.2,644.9 L 667.3,643.1 L 670.5,641.2 L 673.7,640.0 L 676.8,640.0 L 680.0,640.0 L 683.2,640.0 L 686.3,640.0 L 689.5,640.0 L 692.7,640.0 L 695.8,640.0 L 699.0,640.0 L 702.2,640.0 L 705.3,640.0 L 708.5,640.0 L 711.7,640.0 L 714.8,640.0 L 718.0,640.0 L 721.2,640.0 L 724.3,640.0 L 727.5,640.0 L 730.7,640.0 L 733.8,640.0 L 737.0,640.0 L 740.2,640.0 L 743.3,640.0 L 746.5,640.0 L 749.7,640.0 L 752.8,640.0 L 756.0,640.0 L 759.2,640.0 L 762.3,640.0 L 765.5,640.0 L 768.7,640.0 L 771.8,640.0 L 775.0,640.0 L 778.2,640.0 L 781.3,640.0 L 784.5,640.0 L 787.7,640.0 L 790.8,640.0 L 794.0,640.0 L 797.2,640.0 L 800.3,640.0 L 803.5,640.0 L 806.7,640.0 L 809.8,640.0 L 813.0,640.0 L 816.2,640.0 L 819.3,640.0 L 822.5,640.0 L 825.7,640.0 L 828.8,640.0 L 832.0,640.0 L 835.2,640.0 L 838.3,640.0 L 841.5,640.0 L 844.7,640.0 L 847.8,640.0 L 851.0,640.0 L 854.2,640.0 L 857.3,640.0 L 860.5,640.0 L 863.7,640.0 L 866.8,640.0 L 870.0,640.0" fill="none" stroke="#c2185b" stroke-width="2.2"/>
-<path d="M 110.0,640.0 L 113.2,640.0 L 116.3,640.0 L 119.5,640.0 L 122.7,640.0 L 125.8,640.0 L 129.0,640.0 L 132.2,640.0 L 135.3,640.0 L 138.5,640.0 L 141.7,640.0 L 144.8,640.0 L 148.0,640.0 L 151.2,640.0 L 154.3,640.0 L 157.5,640.0 L 160.7,640.0 L 163.8,640.0 L 167.0,640.0 L 170.2,640.0 L 173.3,640.0 L 176.5,640.0 L 179.7,640.0 L 182.8,640.0 L 186.0,640.0 L 189.2,640.0 L 192.3,640.0 L 195.5,640.0 L 198.7,640.0 L 201.8,640.0 L 205.0,640.0 L 208.2,640.0 L 211.3,640.0 L 214.5,640.0 L 217.7,640.0 L 220.8,640.0 L 224.0,640.0 L 227.2,640.0 L 230.3,640.0 L 233.5,640.0 L 236.7,640.0 L 239.8,640.0 L 243.0,640.0 L 246.2,640.0 L 249.3,640.0 L 252.5,640.0 L 255.7,640.0 L 258.8,640.0 L 262.0,640.0 L 265.2,640.0 L 268.3,640.0 L 271.5,640.0 L 274.7,640.0 L 277.8,640.0 L 281.0,640.0 L 284.2,641.7 L 287.3,643.6 L 290.5,645.4 L 293.7,647.3 L 296.8,649.1 L 300.0,651.0 L 303.2,652.8 L 306.3,654.7 L 309.5,656.5 L 312.7,658.4 L 315.8,660.2 L 319.0,662.0 L 322.2,663.9 L 325.3,665.7 L 328.5,667.6 L 331.7,669.4 L 334.8,671.2 L 338.0,673.0 L 341.2,674.9 L 344.3,676.7 L 347.5,678.5 L 350.7,680.3 L 353.8,682.1 L 357.0,684.0 L 360.2,685.8 L 363.3,687.6 L 366.5,689.4 L 369.7,691.1 L 372.8,692.9 L 376.0,694.7 L 379.2,696.5 L 382.3,698.2 L 385.5,700.0 L 388.7,701.7 L 391.8,703.5 L 395.0,705.2 L 398.2,706.9 L 401.3,708.6 L 404.5,710.3 L 407.7,712.0 L 410.8,713.6 L 414.0,715.3 L 417.2,716.9 L 420.3,718.5 L 423.5,720.1 L 426.7,721.7 L 429.8,723.3 L 433.0,724.8 L 436.2,726.3 L 439.3,727.8 L 442.5,729.2 L 445.7,730.7 L 448.8,732.1 L 452.0,733.5 L 455.2,734.8 L 458.3,736.1 L 461.5,737.4 L 464.7,738.6 L 467.8,739.9 L 471.0,741.0 L 474.2,742.2 L 477.3,743.3 L 480.5,744.3 L 483.7,745.4 L 486.8,746.4 L 490.0,747.3 L 493.2,748.2 L 496.3,749.1 L 499.5,749.9 L 502.7,750.7 L 505.8,751.5 L 509.0,752.2 L 512.2,752.9 L 515.3,753.5 L 518.5,754.2 L 521.7,754.7 L 524.8,755.3 L 528.0,755.8 L 531.2,756.3 L 534.3,756.7 L 537.5,757.2 L 540.7,757.6 L 543.8,757.9 L 547.0,758.3 L 550.2,758.6 L 553.3,758.9 L 556.5,759.2 L 559.7,759.5 L 562.8,759.7 L 566.0,760.0 L 569.2,760.2 L 572.3,760.4 L 575.5,760.6 L 578.7,760.7 L 581.8,760.9 L 585.0,761.0 L 588.2,761.2 L 591.3,761.3 L 594.5,761.4 L 597.7,761.5 L 600.8,761.6 L 604.0,761.7 L 607.2,761.8 L 610.3,761.9 L 613.5,761.9 L 616.7,762.0 L 619.8,762.1 L 623.0,762.1 L 626.2,762.2 L 629.3,762.2 L 632.5,762.3 L 635.7,762.3 L 638.8,762.4 L 642.0,762.4 L 645.2,762.4 L 648.3,762.4 L 651.5,762.5 L 654.7,762.5 L 657.8,762.5 L 661.0,762.5 L 664.2,762.6 L 667.3,762.6 L 670.5,762.6 L 673.7,762.6 L 676.8,762.6 L 680.0,762.6 L 683.2,762.7 L 686.3,762.7 L 689.5,762.7 L 692.7,762.7 L 695.8,762.7 L 699.0,762.7 L 702.2,762.7 L 705.3,762.7 L 708.5,762.7 L 711.7,762.7 L 714.8,762.7 L 718.0,762.7 L 721.2,762.7 L 724.3,762.7 L 727.5,762.7 L 730.7,762.8 L 733.8,762.8 L 737.0,762.8 L 740.2,762.8 L 743.3,762.8 L 746.5,762.8 L 749.7,762.8 L 752.8,762.8 L 756.0,762.8 L 759.2,762.8 L 762.3,762.8 L 765.5,762.8 L 768.7,762.8 L 771.8,762.8 L 775.0,762.8 L 778.2,762.8 L 781.3,762.8 L 784.5,762.8 L 787.7,762.8 L 790.8,762.8 L 794.0,762.8 L 797.2,762.8 L 800.3,762.8 L 803.5,762.8 L 806.7,762.8 L 809.8,762.8 L 813.0,762.8 L 816.2,762.8 L 819.3,762.8 L 822.5,762.8 L 825.7,762.8 L 828.8,762.8 L 832.0,762.8 L 835.2,762.8 L 838.3,762.8 L 841.5,762.8 L 844.7,762.8 L 847.8,762.8 L 851.0,762.8 L 854.2,762.8 L 857.3,762.8 L 860.5,762.8 L 863.7,762.8 L 866.8,762.8 L 870.0,762.8" fill="none" stroke="#c2185b" stroke-width="1.8" stroke-dasharray="6,4"/>
-<line x1="110" y1="762.7929169616573" x2="870" y2="762.7929169616573" stroke="#c2185b" stroke-width="0.8" stroke-dasharray="1,3"/>
-<text x="864" y="776.7929169616573" font-size="10" text-anchor="end" font-weight="normal" fill="#c2185b">old floor w/2 = 4,096</text>
-<line x1="110" y1="700.8667464250668" x2="870" y2="700.8667464250668" stroke="#757575" stroke-width="1" stroke-dasharray="8,3"/>
-<text x="118" y="695.8667464250668" font-size="10.5" text-anchor="start" font-weight="normal" fill="#616161">SAT a_hi: τ &gt; 65,536</text>
-<line x1="110" y1="982.6812066244057" x2="870" y2="982.6812066244057" stroke="#757575" stroke-width="1" stroke-dasharray="8,3"/>
-<text x="118" y="977.6812066244057" font-size="10.5" text-anchor="start" font-weight="normal" fill="#616161">SAT a_lo: α &lt; 0.01 (τ &lt; 0.22)</text>
-<text x="490.0" y="1058" font-size="11" text-anchor="middle" font-weight="normal" fill="#424242">new: g_α &gt; 0 lengthens, &lt; 0 shortens, without limit either way. before: the window only lengthened past w/2.</text>
-<rect x="1010" y="640" width="500" height="360" fill="#ffffff" stroke="#212121" stroke-width="1"/>
-<text x="1260.0" y="628" font-size="13" text-anchor="middle" font-weight="bold" fill="#212121">measured at step 350K: median window / base, per block</text>
-<text x="1260.0" y="1038" font-size="11.5" text-anchor="middle" font-weight="normal" fill="#424242">block (1 = nearest the input)</text>
-<text x="962" y="820.0" font-size="11.5" text-anchor="middle" font-weight="normal" fill="#424242" transform="rotate(-90 962 820.0)">median τ / w (log)</text>
-<line x1="1045.7142857142858" y1="1000" x2="1045.7142857142858" y2="1005" stroke="#212121"/>
-<text x="1045.7142857142858" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">1</text>
-<line x1="1117.142857142857" y1="1000" x2="1117.142857142857" y2="1005" stroke="#212121"/>
-<text x="1117.142857142857" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">2</text>
-<line x1="1188.5714285714287" y1="1000" x2="1188.5714285714287" y2="1005" stroke="#212121"/>
-<text x="1188.5714285714287" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">3</text>
-<line x1="1260.0" y1="1000" x2="1260.0" y2="1005" stroke="#212121"/>
-<text x="1260.0" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">4</text>
-<line x1="1331.4285714285716" y1="1000" x2="1331.4285714285716" y2="1005" stroke="#212121"/>
-<text x="1331.4285714285716" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">5</text>
-<line x1="1402.857142857143" y1="1000" x2="1402.857142857143" y2="1005" stroke="#212121"/>
-<text x="1402.857142857143" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">6</text>
-<line x1="1474.2857142857142" y1="1000" x2="1474.2857142857142" y2="1005" stroke="#212121"/>
-<text x="1474.2857142857142" y="1019" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">7</text>
-<line x1="1010" y1="1000.0" x2="1510" y2="1000.0" stroke="#eeeeee"/>
-<line x1="1005" y1="1000.0" x2="1010" y2="1000.0" stroke="#212121"/>
-<text x="1002" y="1004.0" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">0.01</text>
-<line x1="1010" y1="931.2945393203686" x2="1510" y2="931.2945393203686" stroke="#eeeeee"/>
-<line x1="1005" y1="931.2945393203686" x2="1010" y2="931.2945393203686" stroke="#212121"/>
-<text x="1002" y="935.2945393203686" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">0.03</text>
-<line x1="1010" y1="856.0" x2="1510" y2="856.0" stroke="#eeeeee"/>
-<line x1="1005" y1="856.0" x2="1010" y2="856.0" stroke="#212121"/>
-<text x="1002" y="860.0" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">0.1</text>
-<line x1="1010" y1="787.2945393203686" x2="1510" y2="787.2945393203686" stroke="#eeeeee"/>
-<line x1="1005" y1="787.2945393203686" x2="1010" y2="787.2945393203686" stroke="#212121"/>
-<text x="1002" y="791.2945393203686" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">0.3</text>
-<line x1="1010" y1="755.3483193756133" x2="1510" y2="755.3483193756133" stroke="#eeeeee"/>
-<line x1="1005" y1="755.3483193756133" x2="1010" y2="755.3483193756133" stroke="#212121"/>
-<text x="1002" y="759.3483193756133" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">0.5</text>
-<line x1="1010" y1="712.0" x2="1510" y2="712.0" stroke="#eeeeee"/>
-<line x1="1005" y1="712.0" x2="1010" y2="712.0" stroke="#212121"/>
-<text x="1002" y="716.0" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">1</text>
-<line x1="1010" y1="643.2945393203686" x2="1510" y2="643.2945393203686" stroke="#eeeeee"/>
-<line x1="1005" y1="643.2945393203686" x2="1010" y2="643.2945393203686" stroke="#212121"/>
-<text x="1002" y="647.2945393203686" font-size="10.5" text-anchor="end" font-weight="normal" fill="#212121">3</text>
-<line x1="1010" y1="755.3483193756133" x2="1510" y2="755.3483193756133" stroke="#616161" stroke-width="1.2" stroke-dasharray="6,3"/>
-<text x="1016" y="769.3483193756133" font-size="10.5" text-anchor="start" font-weight="normal" fill="#616161">old floor (w/2)</text>
-<line x1="1036.7142857142858" y1="711.6258907763331" x2="1036.7142857142858" y2="718.5890786407372" stroke="#9e9e9e" stroke-width="2"/>
-<line x1="1031.7142857142858" y1="718.5890786407372" x2="1041.7142857142858" y2="718.5890786407372" stroke="#9e9e9e" stroke-width="2"/>
-<circle cx="1036.7142857142858" cy="711.6258907763331" r="5" fill="#9e9e9e" stroke="#212121"/>
-<line x1="1054.7142857142858" y1="710.6390710049881" x2="1054.7142857142858" y2="712.0" stroke="#ff8a65" stroke-width="2"/>
-<line x1="1049.7142857142858" y1="712.0" x2="1059.7142857142858" y2="712.0" stroke="#ff8a65" stroke-width="2"/>
-<circle cx="1054.7142857142858" cy="710.6390710049881" r="5" fill="#ff8a65" stroke="#212121"/>
-<line x1="1108.142857142857" y1="711.563756240279" x2="1108.142857142857" y2="718.5890786407372" stroke="#9e9e9e" stroke-width="2"/>
-<line x1="1103.142857142857" y1="718.5890786407372" x2="1113.142857142857" y2="718.5890786407372" stroke="#9e9e9e" stroke-width="2"/>
-<circle cx="1108.142857142857" cy="711.563756240279" r="5" fill="#9e9e9e" stroke="#212121"/>
-<line x1="1126.142857142857" y1="710.700293139485" x2="1126.142857142857" y2="714.6181205674245" stroke="#ff8a65" stroke-width="2"/>
-<line x1="1121.142857142857" y1="714.6181205674245" x2="1131.142857142857" y2="714.6181205674245" stroke="#ff8a65" stroke-width="2"/>
-<circle cx="1126.142857142857" cy="710.700293139485" r="5" fill="#ff8a65" stroke="#212121"/>
-<line x1="1179.5714285714287" y1="711.7503453555039" x2="1179.5714285714287" y2="715.207800838406" stroke="#9e9e9e" stroke-width="2"/>
-<line x1="1174.5714285714287" y1="715.207800838406" x2="1184.5714285714287" y2="715.207800838406" stroke="#9e9e9e" stroke-width="2"/>
-<circle cx="1179.5714285714287" cy="711.7503453555039" r="5" fill="#9e9e9e" stroke="#212121"/>
-<line x1="1197.5714285714287" y1="712.8817242484656" x2="1197.5714285714287" y2="732.5441205138973" stroke="#ff8a65" stroke-width="2"/>
-<line x1="1192.5714285714287" y1="732.5441205138973" x2="1202.5714285714287" y2="732.5441205138973" stroke="#ff8a65" stroke-width="2"/>
-<circle cx="1197.5714285714287" cy="712.8817242484656" r="5" fill="#ff8a65" stroke="#212121"/>
-<line x1="1251.0" y1="712.439308216665" x2="1251.0" y2="719.0773899200493" stroke="#9e9e9e" stroke-width="2"/>
-<line x1="1246.0" y1="719.0773899200493" x2="1256.0" y2="719.0773899200493" stroke="#9e9e9e" stroke-width="2"/>
-<circle cx="1251.0" cy="712.439308216665" r="5" fill="#9e9e9e" stroke="#212121"/>
-<line x1="1269.0" y1="716.8755904855793" x2="1269.0" y2="737.8909898340678" stroke="#ff8a65" stroke-width="2"/>
-<line x1="1264.0" y1="737.8909898340678" x2="1274.0" y2="737.8909898340678" stroke="#ff8a65" stroke-width="2"/>
-<circle cx="1269.0" cy="716.8755904855793" r="5" fill="#ff8a65" stroke="#212121"/>
-<line x1="1322.4285714285716" y1="715.1420055610124" x2="1322.4285714285716" y2="727.9405548390913" stroke="#9e9e9e" stroke-width="2"/>
-<line x1="1317.4285714285716" y1="727.9405548390913" x2="1327.4285714285716" y2="727.9405548390913" stroke="#9e9e9e" stroke-width="2"/>
-<circle cx="1322.4285714285716" cy="715.1420055610124" r="5" fill="#9e9e9e" stroke="#212121"/>
-<line x1="1340.4285714285716" y1="732.0251266191865" x2="1340.4285714285716" y2="783.8474662406438" stroke="#ff8a65" stroke-width="2"/>
-<line x1="1335.4285714285716" y1="783.8474662406438" x2="1345.4285714285716" y2="783.8474662406438" stroke="#ff8a65" stroke-width="2"/>
-<circle cx="1340.4285714285716" cy="732.0251266191865" r="5" fill="#ff8a65" stroke="#212121"/>
-<text x="1340.4285714285716" y="800.8474662406438" font-size="10" text-anchor="middle" font-weight="normal" fill="#212121">5/16</text>
-<line x1="1393.857142857143" y1="719.2878390431326" x2="1393.857142857143" y2="738.9404766434288" stroke="#9e9e9e" stroke-width="2"/>
-<line x1="1388.857142857143" y1="738.9404766434288" x2="1398.857142857143" y2="738.9404766434288" stroke="#9e9e9e" stroke-width="2"/>
-<circle cx="1393.857142857143" cy="719.2878390431326" r="5" fill="#9e9e9e" stroke="#212121"/>
-<line x1="1411.857142857143" y1="751.468724949513" x2="1411.857142857143" y2="856.6285319779529" stroke="#ff8a65" stroke-width="2"/>
-<line x1="1406.857142857143" y1="856.6285319779529" x2="1416.857142857143" y2="856.6285319779529" stroke="#ff8a65" stroke-width="2"/>
-<circle cx="1411.857142857143" cy="751.468724949513" r="5" fill="#ff8a65" stroke="#212121"/>
-<text x="1411.857142857143" y="873.6285319779529" font-size="10" text-anchor="middle" font-weight="normal" fill="#212121">7/16</text>
-<line x1="1465.2857142857142" y1="726.6625863763345" x2="1465.2857142857142" y2="747.4840395194215" stroke="#9e9e9e" stroke-width="2"/>
-<line x1="1460.2857142857142" y1="747.4840395194215" x2="1470.2857142857142" y2="747.4840395194215" stroke="#9e9e9e" stroke-width="2"/>
-<circle cx="1465.2857142857142" cy="726.6625863763345" r="5" fill="#9e9e9e" stroke="#212121"/>
-<line x1="1483.2857142857142" y1="791.3862899336685" x2="1483.2857142857142" y2="945.2495811935287" stroke="#ff8a65" stroke-width="2"/>
-<line x1="1478.2857142857142" y1="945.2495811935287" x2="1488.2857142857142" y2="945.2495811935287" stroke="#ff8a65" stroke-width="2"/>
-<circle cx="1483.2857142857142" cy="791.3862899336685" r="5" fill="#ff8a65" stroke="#212121"/>
-<text x="1483.2857142857142" y="962.2495811935287" font-size="10" text-anchor="middle" font-weight="normal" fill="#212121">10/16</text>
-<circle cx="1030" cy="956" r="5" fill="#9e9e9e" stroke="#212121"/>
-<text x="1042" y="960" font-size="11" text-anchor="start" font-weight="normal" fill="#212121">v810 (old gate)</text>
-<circle cx="1030" cy="974" r="5" fill="#ff8a65" stroke="#212121"/>
-<text x="1042" y="978" font-size="11" text-anchor="start" font-weight="normal" fill="#212121">v813 (sigmoid gate)</text>
-<text x="1260.0" y="1058" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#424242">dot: geometric mean over the 16 heads · whisker: the shortest head · n/16: heads below w/2</text>
-<rect x="1560" y="620" width="330" height="420" rx="6" fill="#fafafa" stroke="#9e9e9e" stroke-width="1.2"/>
-<text x="1576" y="648" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">reading it</text>
-<text x="1576" y="674.0" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">Each head has a fixed base window w;</text>
-<text x="1576" y="693.5" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">the ladder 1 … 8,192 ticks spreads a</text>
-<text x="1576" y="713.0" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">block's 16 heads over short and long</text>
-<text x="1576" y="732.5" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">memory. The gate, per tick and per</text>
-<text x="1576" y="752.0" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">position, moves the window away from</text>
-<text x="1576" y="771.5" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">w: longer to hold on, shorter to clear.</text>
-<text x="1576" y="791.0" font-size="12" text-anchor="start" font-weight="normal" fill="#424242"></text>
-<text x="1576" y="810.5" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">By 350K the deep blocks (5–7) have</text>
-<text x="1576" y="830.0" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">pushed 22 of their 48 heads below w/2,</text>
-<text x="1576" y="849.5" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">the shortest to 0.02 w: windows the old</text>
-<text x="1576" y="869.0" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">gate could not reach. Blocks 1–2 stay at</text>
-<text x="1576" y="888.5" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">their bases.</text>
-<text x="1576" y="908.0" font-size="12" text-anchor="start" font-weight="normal" fill="#424242"></text>
-<text x="1576" y="927.5" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">SAT line (log): the share of ticks a gate</text>
-<text x="1576" y="947.0" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">is pinned in its flat tail, where it</text>
-<text x="1576" y="966.5" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">stops learning. At 350K: forget gate</text>
-<text x="1576" y="986.0" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">≤ 0.6% (every block); write gate β</text>
-<text x="1576" y="1005.5" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">saturates open in block 7 (14%).</text>
+<text x="30" y="70" font-size="13" text-anchor="start" font-weight="normal" fill="#424242">x: 256×7×7 per tick · the 3×3 convs are the only step that mixes grid positions; after them, everything happens at each of the 49 positions on its own, with the same weights everywhere</text>
+<text x="40" y="176" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">x</text>
+<text x="40" y="212" font-size="10" text-anchor="start" font-weight="normal" fill="#616161">from below</text>
+<path d="M 40,190 L 100,190" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<circle cx="70" cy="190" r="3.2" fill="#212121"/>
+<rect x="100" y="120" width="36" height="140" rx="3" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<text x="122.0" y="190.0" font-size="10" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 122.0 190.0)">conv 3×3 · ReLU</text>
+<path d="M 136,190 L 148,190" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="148" y="120" width="36" height="140" rx="3" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<text x="170.0" y="190.0" font-size="10" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 170.0 190.0)">conv 3×3 · ReLU</text>
+<path d="M 184,190 L 196,190" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="196" y="120" width="36" height="140" rx="3" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<text x="218.0" y="190.0" font-size="10" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 218.0 190.0)">conv 3×3 · ReLU</text>
+<path d="M 232,190 L 244,190" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="244" y="120" width="36" height="140" rx="3" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<text x="266.0" y="190.0" font-size="10" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 266.0 190.0)">conv 3×3 · ReLU</text>
+<path d="M 280,190 L 292,190" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="292" y="120" width="36" height="140" rx="3" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<text x="314.0" y="190.0" font-size="10" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 314.0 190.0)">conv 3×3 · ReLU</text>
+<path d="M 328,190 L 340,190" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="340" y="120" width="36" height="140" rx="3" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<text x="362.0" y="190.0" font-size="10" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 362.0 190.0)">conv 3×3 · ReLU</text>
+<path d="M 376,190 L 388,190" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="388" y="120" width="36" height="140" rx="3" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<text x="410.0" y="190.0" font-size="10" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 410.0 190.0)">conv 3×3 · ReLU</text>
+<path d="M 424,190 L 436,190" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="436" y="120" width="36" height="140" rx="3" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
+<text x="458.0" y="190.0" font-size="10" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 458.0 190.0)">1×1 conv</text>
+<path d="M 472,190 L 548,190" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="300" y="286" font-size="11" text-anchor="middle" font-weight="normal" fill="#616161">mixing across the grid: each conv reaches one position further, 7 reach all 49</text>
+<path d="M 70,190 L 70,300 L 560,300 L 560,202" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<circle cx="560" cy="190" r="12" fill="#ffffff" stroke="#212121" stroke-width="1.3"/>
+<text x="560" y="195" font-size="15" text-anchor="middle" font-weight="bold" fill="#212121">+</text>
+<path d="M 572,190 L 1788,190" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="604" y="178" font-size="14" text-anchor="middle" font-weight="bold" fill="#212121">u</text>
+<circle cx="1800" cy="190" r="12" fill="#ffffff" stroke="#212121" stroke-width="1.3"/>
+<text x="1800" y="195" font-size="15" text-anchor="middle" font-weight="bold" fill="#212121">+</text>
+<path d="M 1812,190 L 1890,190" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="1776" y="174" font-size="12" text-anchor="end" font-weight="bold" fill="#212121">x' to the next block</text>
+<circle cx="604" cy="190" r="3.2" fill="#212121"/>
+<rect x="640" y="300" width="1220" height="630" rx="14" fill="#f5f9ff" stroke="#212121" stroke-width="1.5" stroke-dasharray="7,4"/>
+<text x="660" y="330" font-size="15" text-anchor="start" font-weight="bold" fill="#212121">the memory cell: one at each of the 49 grid positions, all with the same weights, no connections between them</text>
+<text x="660" y="352" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">it sees only its own position's 256 numbers of u, and keeps 16 small memories (one per head)</text>
+<path d="M 604,190 L 604,560 L 690,560" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="610" y="552" font-size="11" text-anchor="start" font-weight="normal" fill="#616161">256</text>
+<rect x="690" y="420" width="64" height="290" rx="3" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
+<text x="719.5" y="565.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 719.5 565.0)">1×1 conv 256 → 1,184</text>
+<text x="732.5" y="565.0" font-size="11" text-anchor="middle" font-weight="normal" fill="#212121" transform="rotate(-90 732.5 565.0)">one matrix</text>
+<path d="M 754,445 L 840,445" fill="none" stroke="#212121" stroke-width="1.4"/>
+<text x="797" y="438" font-size="10" text-anchor="middle" font-weight="normal" fill="#616161">query 16×24</text>
+<rect x="840" y="430" width="44" height="30" rx="3" fill="#bcaaa4" stroke="#212121" stroke-width="1.2"/>
+<text x="862.0" y="449.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">L2</text>
+<path d="M 884,445 L 1000,445" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="990" y="439" font-size="13" text-anchor="end" font-weight="bold" fill="#212121">q</text>
+<path d="M 754,505 L 840,505" fill="none" stroke="#212121" stroke-width="1.4"/>
+<text x="797" y="498" font-size="10" text-anchor="middle" font-weight="normal" fill="#616161">key 16×24</text>
+<rect x="840" y="490" width="44" height="30" rx="3" fill="#bcaaa4" stroke="#212121" stroke-width="1.2"/>
+<text x="862.0" y="509.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">L2</text>
+<path d="M 884,505 L 1000,505" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="990" y="499" font-size="13" text-anchor="end" font-weight="bold" fill="#212121">k</text>
+<path d="M 754,565 L 840,565" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="797" y="558" font-size="10" text-anchor="middle" font-weight="normal" fill="#616161">value 16×24</text>
+<path d="M 840,565 L 1000,565" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="990" y="559" font-size="13" text-anchor="end" font-weight="bold" fill="#212121">v</text>
+<path d="M 754,625 L 840,625" fill="none" stroke="#212121" stroke-width="1.4"/>
+<text x="797" y="618" font-size="10" text-anchor="middle" font-weight="normal" fill="#616161">write strength 16</text>
+<rect x="840" y="610" width="44" height="30" rx="3" fill="#ff8a65" stroke="#212121" stroke-width="1.2"/>
+<text x="862.0" y="629.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">σ</text>
+<path d="M 884,625 L 1000,625" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="990" y="619" font-size="13" text-anchor="end" font-weight="bold" fill="#212121">β</text>
+<path d="M 754,685 L 840,685" fill="none" stroke="#212121" stroke-width="1.4"/>
+<text x="797" y="678" font-size="10" text-anchor="middle" font-weight="normal" fill="#616161">keep 16</text>
+<rect x="840" y="670" width="96" height="30" rx="3" fill="#ff8a65" stroke="#212121" stroke-width="1.2"/>
+<text x="888.0" y="689.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">σ(· + c_w)</text>
+<path d="M 936,685 L 1000,685" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="990" y="679" font-size="13" text-anchor="end" font-weight="bold" fill="#212121">α</text>
+<text x="842" y="718" font-size="10.5" text-anchor="start" font-weight="normal" fill="#616161">c_w: base window per head</text>
+<rect x="1000" y="400" width="500" height="330" rx="10" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
+<text x="1250.0" y="430" font-size="15" text-anchor="middle" font-weight="bold" fill="#212121">each head: a 24×24 memory S, every tick</text>
+<text x="1024" y="472" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">1  fade</text>
+<text x="1150" y="472" font-size="15" text-anchor="start" font-weight="normal" fill="#212121">S ← α · S</text>
+<text x="1150" y="492" font-size="11.5" text-anchor="start" font-weight="normal" fill="#424242">keep the share α, let the rest fade</text>
+<text x="1024" y="534" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">2  look up</text>
+<text x="1150" y="534" font-size="15" text-anchor="start" font-weight="normal" fill="#212121">r = S k</text>
+<text x="1150" y="554" font-size="11.5" text-anchor="start" font-weight="normal" fill="#424242">what the memory now returns for key k</text>
+<text x="1024" y="596" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">3  correct</text>
+<text x="1150" y="596" font-size="15" text-anchor="start" font-weight="normal" fill="#212121">S ← S + β (v − r) kᵀ</text>
+<text x="1150" y="616" font-size="11.5" text-anchor="start" font-weight="normal" fill="#424242">move that answer toward v, by β</text>
+<text x="1024" y="658" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">4  read</text>
+<text x="1150" y="658" font-size="15" text-anchor="start" font-weight="normal" fill="#212121">y = S q</text>
+<text x="1150" y="678" font-size="11.5" text-anchor="start" font-weight="normal" fill="#424242">what the memory returns for query q</text>
+<rect x="1218" y="786" width="64" height="46" fill="#ffffff" stroke="#212121" stroke-width="1.3"/>
+<path d="M 1244,832 L 1250,825 L 1256,832" fill="none" stroke="#212121" stroke-width="1.1"/>
+<text x="1227" y="799" font-size="10" text-anchor="start" font-weight="normal" fill="#212121">Q</text>
+<text x="1273" y="799" font-size="10" text-anchor="end" font-weight="normal" fill="#212121">D</text>
+<text x="1250" y="816" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121">S</text>
+<text x="1250" y="781" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#616161">16 × 24×24 = 9,216 per position</text>
+<path d="M 1330,730 L 1330,809 L 1284,809" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="1338" y="770" font-size="10.5" text-anchor="start" font-weight="normal" fill="#616161">S (t)</text>
+<path d="M 1218,809 L 1170,809 L 1170,734" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
+<text x="1162" y="770" font-size="10.5" text-anchor="end" font-weight="normal" fill="#616161">S (t−1)</text>
+<rect x="750" y="790" width="190" height="44" rx="3" fill="#ffffff" stroke="#212121" stroke-width="1.2" stroke-dasharray="5,3"/>
+<text x="845.0" y="809.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">document start</text>
+<text x="845.0" y="823.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">S zeroed</text>
+<path d="M 940,812 L 1030,812 L 1030,850 L 1250,850 L 1250,834" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
+<path d="M 1500,565 L 1560,565" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="1530" y="557" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#616161">384</text>
+<rect x="1560" y="490" width="64" height="150" rx="3" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
+<text x="1596.0" y="565.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 1596.0 565.0)">1×1 conv 384 → 256</text>
+<path d="M 1624,565 L 1800,565 L 1800,202" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="1636" y="555" font-size="11" text-anchor="start" font-weight="normal" fill="#616161">the memory's answer</text>
+<text x="1636" y="584" font-size="11" text-anchor="start" font-weight="normal" fill="#616161">→ added to u</text>
+<text x="660" y="880" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">weights: only the two 1×1 convs (and the convs above). S itself is state, not weights: written every tick by the cell, learned through the 1×1 convs that feed it.</text>
+<text x="660" y="900" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">training runs a window's 256 ticks at once (a chunked scan, exact); the chip runs one tick at a time and gets the same result.</text>
+<rect x="30" y="420" width="560" height="304" rx="8" fill="#fafafa" stroke="#bdbdbd"/>
+<text x="48" y="446" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">Legend</text>
+<rect x="48" y="468" width="26" height="18" rx="2" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<text x="86" y="481" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">conv 3×3 + ReLU (no BatchNorm)</text>
+<rect x="48" y="496" width="26" height="18" rx="2" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
+<text x="86" y="509" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">conv 1×1 (a matrix applied at each position)</text>
+<rect x="48" y="524" width="26" height="18" rx="2" fill="#bcaaa4" stroke="#212121" stroke-width="1.2"/>
+<text x="86" y="537" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">L2: scaled to length 1 per head</text>
+<rect x="48" y="552" width="26" height="18" rx="2" fill="#ff8a65" stroke="#212121" stroke-width="1.2"/>
+<text x="86" y="565" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">σ: sigmoid, a dial 0 … 1 · c_w: fixed per head, its base window (1 … 8,192 ticks)</text>
+<rect x="48" y="580" width="26" height="18" rx="2" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
+<text x="86" y="593" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">memory update and read (linear in S)</text>
+<rect x="48" y="608" width="26" height="18" rx="2" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
+<text x="86" y="621" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">(+) add</text>
+<rect x="48" y="638" width="64" height="46" fill="#ffffff" stroke="#212121" stroke-width="1.3"/>
+<path d="M 74,684 L 80,677 L 86,684" fill="none" stroke="#212121" stroke-width="1.1"/>
+<text x="57" y="651" font-size="10" text-anchor="start" font-weight="normal" fill="#212121">Q</text>
+<text x="103" y="651" font-size="10" text-anchor="end" font-weight="normal" fill="#212121">D</text>
+<text x="80" y="668" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121"></text>
+<text x="80" y="633" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#616161"></text>
+<text x="124" y="658" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">D flip-flop register, clocked every tick</text>
+<text x="124" y="674" font-size="11" text-anchor="start" font-weight="normal" fill="#616161">(S: reset at each document start)</text>
+<path d="M 48,706 L 80,706" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="86" y="710" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">data / state path</text>
+<path d="M 250,706 L 282,706" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
+<text x="288" y="710" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">old state into the update</text>
 </g>
 </svg>
