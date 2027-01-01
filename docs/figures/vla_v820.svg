@@ -342,19 +342,20 @@
 <text x="990" y="679" font-size="13" text-anchor="end" font-weight="bold" fill="#212121">α</text>
 <text x="842" y="718" font-size="10.5" text-anchor="start" font-weight="normal" fill="#616161">c_w: base window per head</text>
 <rect x="1000" y="400" width="500" height="330" rx="10" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
-<text x="1250.0" y="430" font-size="15" text-anchor="middle" font-weight="bold" fill="#212121">each head: a 24×24 memory S, every tick</text>
-<text x="1024" y="472" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">1  fade</text>
-<text x="1150" y="472" font-size="15" text-anchor="start" font-weight="normal" fill="#212121">S ← α · S</text>
-<text x="1150" y="492" font-size="11.5" text-anchor="start" font-weight="normal" fill="#424242">keep the share α, let the rest fade</text>
-<text x="1024" y="534" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">2  look up</text>
-<text x="1150" y="534" font-size="15" text-anchor="start" font-weight="normal" fill="#212121">r = S k</text>
-<text x="1150" y="554" font-size="11.5" text-anchor="start" font-weight="normal" fill="#424242">what the memory now returns for key k</text>
-<text x="1024" y="596" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">3  correct</text>
-<text x="1150" y="596" font-size="15" text-anchor="start" font-weight="normal" fill="#212121">S ← S + β (v − r) kᵀ</text>
-<text x="1150" y="616" font-size="11.5" text-anchor="start" font-weight="normal" fill="#424242">move that answer toward v, by β</text>
-<text x="1024" y="658" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">4  read</text>
-<text x="1150" y="658" font-size="15" text-anchor="start" font-weight="normal" fill="#212121">y = S q</text>
-<text x="1150" y="678" font-size="11.5" text-anchor="start" font-weight="normal" fill="#424242">what the memory returns for query q</text>
+<text x="1250.0" y="430" font-size="15" text-anchor="middle" font-weight="bold" fill="#212121">each head h: its own 24×24 memory S, every tick</text>
+<text x="1250.0" y="448" font-size="11" text-anchor="middle" font-weight="normal" fill="#424242">q, k, v here: head h's 24 numbers of each; α, β: its one number of each</text>
+<text x="1024" y="482" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">1  fade</text>
+<text x="1150" y="482" font-size="15" text-anchor="start" font-weight="normal" fill="#212121">S ← α · S</text>
+<text x="1150" y="502" font-size="11.5" text-anchor="start" font-weight="normal" fill="#424242">keep the share α, let the rest fade</text>
+<text x="1024" y="544" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">2  look up</text>
+<text x="1150" y="544" font-size="15" text-anchor="start" font-weight="normal" fill="#212121">r = S k</text>
+<text x="1150" y="564" font-size="11.5" text-anchor="start" font-weight="normal" fill="#424242">what the memory now returns for key k</text>
+<text x="1024" y="606" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">3  correct</text>
+<text x="1150" y="606" font-size="15" text-anchor="start" font-weight="normal" fill="#212121">S ← S + β (v − r) kᵀ</text>
+<text x="1150" y="626" font-size="11.5" text-anchor="start" font-weight="normal" fill="#424242">move that answer toward v, by β</text>
+<text x="1024" y="668" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">4  read</text>
+<text x="1150" y="668" font-size="15" text-anchor="start" font-weight="normal" fill="#212121">y = S q</text>
+<text x="1150" y="688" font-size="11.5" text-anchor="start" font-weight="normal" fill="#424242">what the memory returns for query q</text>
 <rect x="1218" y="786" width="64" height="46" fill="#ffffff" stroke="#212121" stroke-width="1.3"/>
 <path d="M 1244,832 L 1250,825 L 1256,832" fill="none" stroke="#212121" stroke-width="1.1"/>
 <text x="1227" y="799" font-size="10" text-anchor="start" font-weight="normal" fill="#212121">Q</text>
@@ -370,7 +371,7 @@
 <text x="845.0" y="823.0" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#424242">S zeroed</text>
 <path d="M 940,812 L 1030,812 L 1030,850 L 1250,850 L 1250,834" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
 <path d="M 1500,565 L 1560,565" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<text x="1530" y="557" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#616161">384</text>
+<text x="1530" y="557" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#616161">16 × 24</text>
 <rect x="1560" y="490" width="64" height="150" rx="3" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
 <text x="1596.0" y="565.0" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121" transform="rotate(-90 1596.0 565.0)">1×1 conv 384 → 256</text>
 <path d="M 1624,565 L 1800,565 L 1800,202" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
@@ -378,31 +379,225 @@
 <text x="1636" y="584" font-size="11" text-anchor="start" font-weight="normal" fill="#616161">→ added to u</text>
 <text x="660" y="880" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">weights: only the two 1×1 convs (and the convs above). S itself is state, not weights: written every tick by the cell, learned through the 1×1 convs that feed it.</text>
 <text x="660" y="900" font-size="12" text-anchor="start" font-weight="normal" fill="#424242">training runs a window's 256 ticks at once (a chunked scan, exact); the chip runs one tick at a time and gets the same result.</text>
-<rect x="30" y="420" width="560" height="304" rx="8" fill="#fafafa" stroke="#bdbdbd"/>
-<text x="48" y="446" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">Legend</text>
-<rect x="48" y="468" width="26" height="18" rx="2" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
-<text x="86" y="481" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">conv 3×3 + ReLU (no BatchNorm)</text>
-<rect x="48" y="496" width="26" height="18" rx="2" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
-<text x="86" y="509" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">conv 1×1 (a matrix applied at each position)</text>
-<rect x="48" y="524" width="26" height="18" rx="2" fill="#bcaaa4" stroke="#212121" stroke-width="1.2"/>
-<text x="86" y="537" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">L2: scaled to length 1 per head</text>
-<rect x="48" y="552" width="26" height="18" rx="2" fill="#ff8a65" stroke="#212121" stroke-width="1.2"/>
-<text x="86" y="565" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">σ: sigmoid, a dial 0 … 1 · c_w: fixed per head, its base window (1 … 8,192 ticks)</text>
-<rect x="48" y="580" width="26" height="18" rx="2" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
-<text x="86" y="593" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">memory update and read (linear in S)</text>
-<rect x="48" y="608" width="26" height="18" rx="2" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
-<text x="86" y="621" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">(+) add</text>
-<rect x="48" y="638" width="64" height="46" fill="#ffffff" stroke="#212121" stroke-width="1.3"/>
-<path d="M 74,684 L 80,677 L 86,684" fill="none" stroke="#212121" stroke-width="1.1"/>
-<text x="57" y="651" font-size="10" text-anchor="start" font-weight="normal" fill="#212121">Q</text>
-<text x="103" y="651" font-size="10" text-anchor="end" font-weight="normal" fill="#212121">D</text>
-<text x="80" y="668" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121"></text>
-<text x="80" y="633" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#616161"></text>
-<text x="124" y="658" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">D flip-flop register, clocked every tick</text>
-<text x="124" y="674" font-size="11" text-anchor="start" font-weight="normal" fill="#616161">(S: reset at each document start)</text>
-<path d="M 48,706 L 80,706" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
-<text x="86" y="710" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">data / state path</text>
-<path d="M 250,706 L 282,706" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
-<text x="288" y="710" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">old state into the update</text>
+<rect x="30" y="650" width="580" height="420" rx="8" fill="#fafafa" stroke="#bdbdbd"/>
+<text x="48" y="676" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">where the sizes come from (one block)</text>
+<rect x="48" y="706" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="64" y="706" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="80" y="706" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="96" y="706" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="112" y="706" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="128" y="706" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="144" y="706" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="48" y="722" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="64" y="722" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="80" y="722" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="96" y="722" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="112" y="722" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="128" y="722" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="144" y="722" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="48" y="738" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="64" y="738" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="80" y="738" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="96" y="738" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="112" y="738" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="128" y="738" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="144" y="738" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="48" y="754" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="64" y="754" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="80" y="754" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="96" y="754" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="112" y="754" width="16" height="16" fill="#ffb74d" stroke="#212121" stroke-width="0.7"/>
+<rect x="128" y="754" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="144" y="754" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="48" y="770" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="64" y="770" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="80" y="770" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="96" y="770" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="112" y="770" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="128" y="770" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="144" y="770" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="48" y="786" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="64" y="786" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="80" y="786" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="96" y="786" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="112" y="786" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="128" y="786" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="144" y="786" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="48" y="802" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="64" y="802" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="80" y="802" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="96" y="802" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="112" y="802" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="128" y="802" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<rect x="144" y="802" width="16" height="16" fill="#ffffff" stroke="#212121" stroke-width="0.7"/>
+<text x="104" y="836" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#616161">7×7 grid: 49 positions</text>
+<text x="104" y="850" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#616161">each gets its own cell</text>
+<path d="M 128,762.0 L 204,737.0" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="210" y="714" font-size="11" text-anchor="start" font-weight="normal" fill="#212121">this position's 1×1 conv output: 1,184 numbers</text>
+<rect x="210" y="724" width="110" height="26" fill="#bbdefb" stroke="#212121" stroke-width="1.0"/>
+<line x1="216.9" y1="724" x2="216.9" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="223.8" y1="724" x2="223.8" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="230.6" y1="724" x2="230.6" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="237.5" y1="724" x2="237.5" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="244.4" y1="724" x2="244.4" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="251.2" y1="724" x2="251.2" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="258.1" y1="724" x2="258.1" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="265.0" y1="724" x2="265.0" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="271.9" y1="724" x2="271.9" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="278.8" y1="724" x2="278.8" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="285.6" y1="724" x2="285.6" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="292.5" y1="724" x2="292.5" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="299.4" y1="724" x2="299.4" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="306.2" y1="724" x2="306.2" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="313.1" y1="724" x2="313.1" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<rect x="210" y="724" width="6.875" height="26" fill="#1565c0" stroke="#212121" stroke-width="1.0"/>
+<text x="265.0" y="765" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">q: 16 heads × 24</text>
+<rect x="324" y="724" width="110" height="26" fill="#bbdefb" stroke="#212121" stroke-width="1.0"/>
+<line x1="330.9" y1="724" x2="330.9" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="337.8" y1="724" x2="337.8" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="344.6" y1="724" x2="344.6" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="351.5" y1="724" x2="351.5" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="358.4" y1="724" x2="358.4" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="365.2" y1="724" x2="365.2" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="372.1" y1="724" x2="372.1" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="379.0" y1="724" x2="379.0" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="385.9" y1="724" x2="385.9" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="392.8" y1="724" x2="392.8" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="399.6" y1="724" x2="399.6" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="406.5" y1="724" x2="406.5" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="413.4" y1="724" x2="413.4" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="420.2" y1="724" x2="420.2" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="427.1" y1="724" x2="427.1" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<rect x="324" y="724" width="6.875" height="26" fill="#1565c0" stroke="#212121" stroke-width="1.0"/>
+<text x="379.0" y="765" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">k: 16 heads × 24</text>
+<rect x="438" y="724" width="110" height="26" fill="#bbdefb" stroke="#212121" stroke-width="1.0"/>
+<line x1="444.9" y1="724" x2="444.9" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="451.8" y1="724" x2="451.8" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="458.6" y1="724" x2="458.6" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="465.5" y1="724" x2="465.5" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="472.4" y1="724" x2="472.4" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="479.2" y1="724" x2="479.2" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="486.1" y1="724" x2="486.1" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="493.0" y1="724" x2="493.0" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="499.9" y1="724" x2="499.9" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="506.8" y1="724" x2="506.8" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="513.6" y1="724" x2="513.6" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="520.5" y1="724" x2="520.5" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="527.4" y1="724" x2="527.4" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="534.2" y1="724" x2="534.2" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<line x1="541.1" y1="724" x2="541.1" y2="750" stroke="#90a4ae" stroke-width="0.5"/>
+<rect x="438" y="724" width="6.875" height="26" fill="#1565c0" stroke="#212121" stroke-width="1.0"/>
+<text x="493.0" y="765" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">v: 16 heads × 24</text>
+<rect x="552" y="724" width="18" height="26" fill="#ff8a65" stroke="#212121" stroke-width="1.0"/>
+<text x="561" y="765" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">β</text>
+<rect x="574" y="724" width="18" height="26" fill="#ff8a65" stroke="#212121" stroke-width="1.0"/>
+<text x="583" y="765" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#212121">α</text>
+<text x="210" y="782" font-size="10.5" text-anchor="start" font-weight="normal" fill="#616161">= 384 + 384 + 384 + 16 + 16; the dark slices are head 1</text>
+<rect x="210" y="840" width="10" height="96" fill="#1565c0" stroke="#212121" stroke-width="1.0"/>
+<text x="215" y="952" font-size="11" text-anchor="middle" font-weight="normal" fill="#212121">k₁</text>
+<rect x="244" y="840" width="10" height="96" fill="#1565c0" stroke="#212121" stroke-width="1.0"/>
+<text x="249" y="952" font-size="11" text-anchor="middle" font-weight="normal" fill="#212121">v₁</text>
+<rect x="278" y="840" width="10" height="96" fill="#1565c0" stroke="#212121" stroke-width="1.0"/>
+<text x="283" y="952" font-size="11" text-anchor="middle" font-weight="normal" fill="#212121">q₁</text>
+<text x="210" y="832" font-size="10.5" text-anchor="start" font-weight="normal" fill="#616161">head 1: 24 numbers each</text>
+<path d="M 310,888 L 350,888" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="356" y="840" width="96" height="96" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
+<line x1="360" y1="840" x2="360" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="844" x2="452" y2="844" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="364" y1="840" x2="364" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="848" x2="452" y2="848" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="368" y1="840" x2="368" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="852" x2="452" y2="852" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="372" y1="840" x2="372" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="856" x2="452" y2="856" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="376" y1="840" x2="376" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="860" x2="452" y2="860" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="380" y1="840" x2="380" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="864" x2="452" y2="864" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="384" y1="840" x2="384" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="868" x2="452" y2="868" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="388" y1="840" x2="388" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="872" x2="452" y2="872" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="392" y1="840" x2="392" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="876" x2="452" y2="876" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="396" y1="840" x2="396" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="880" x2="452" y2="880" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="400" y1="840" x2="400" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="884" x2="452" y2="884" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="404" y1="840" x2="404" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="888" x2="452" y2="888" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="408" y1="840" x2="408" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="892" x2="452" y2="892" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="412" y1="840" x2="412" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="896" x2="452" y2="896" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="416" y1="840" x2="416" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="900" x2="452" y2="900" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="420" y1="840" x2="420" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="904" x2="452" y2="904" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="424" y1="840" x2="424" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="908" x2="452" y2="908" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="428" y1="840" x2="428" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="912" x2="452" y2="912" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="432" y1="840" x2="432" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="916" x2="452" y2="916" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="436" y1="840" x2="436" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="920" x2="452" y2="920" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="440" y1="840" x2="440" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="924" x2="452" y2="924" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="444" y1="840" x2="444" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="928" x2="452" y2="928" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="448" y1="840" x2="448" y2="936" stroke="#e0c84a" stroke-width="0.4"/>
+<line x1="356" y1="932" x2="452" y2="932" stroke="#e0c84a" stroke-width="0.4"/>
+<text x="404" y="952" font-size="11" text-anchor="middle" font-weight="bold" fill="#212121">S₁: 24 × 24</text>
+<text x="404" y="832" font-size="10.5" text-anchor="middle" font-weight="normal" fill="#616161">columns: key · rows: value</text>
+<text x="464" y="860" font-size="10.5" text-anchor="start" font-weight="normal" fill="#424242">a 24-number key in,</text>
+<text x="464" y="876" font-size="10.5" text-anchor="start" font-weight="normal" fill="#424242">a 24-number value out:</text>
+<text x="464" y="892" font-size="10.5" text-anchor="start" font-weight="normal" fill="#424242">S₁ stores v₁ under k₁,</text>
+<text x="464" y="908" font-size="10.5" text-anchor="start" font-weight="normal" fill="#424242">S₁ q₁ reads 24 back</text>
+<rect x="48" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="61" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="74" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="87" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="100" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="113" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="126" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="139" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="152" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="165" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="178" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="191" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="204" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="217" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="230" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<rect x="243" y="990" width="10" height="10" fill="#fff176" stroke="#212121" stroke-width="0.7"/>
+<text x="266" y="999" font-size="10.5" text-anchor="start" font-weight="normal" fill="#424242">16 heads per position: each its own S, fed its own slices</text>
+<text x="48" y="1022" font-size="10.5" text-anchor="start" font-weight="normal" fill="#212121">16 × 576 = 9,216 numbers per position · × 49 positions = 451,584 per block · × 7 blocks = 3,161,088</text>
+<text x="48" y="1040" font-size="10.5" text-anchor="start" font-weight="normal" fill="#424242">the whole state. The 16 heads' reads (24 each) join into 384, the 1×1 out's input.</text>
+<rect x="30" y="322" width="560" height="304" rx="8" fill="#fafafa" stroke="#bdbdbd"/>
+<text x="48" y="348" font-size="14" text-anchor="start" font-weight="bold" fill="#212121">Legend</text>
+<rect x="48" y="370" width="26" height="18" rx="2" fill="#81c784" stroke="#212121" stroke-width="1.2"/>
+<text x="86" y="383" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">conv 3×3 + ReLU (no BatchNorm)</text>
+<rect x="48" y="398" width="26" height="18" rx="2" fill="#64b5f6" stroke="#212121" stroke-width="1.2"/>
+<text x="86" y="411" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">conv 1×1 (a matrix applied at each position)</text>
+<rect x="48" y="426" width="26" height="18" rx="2" fill="#bcaaa4" stroke="#212121" stroke-width="1.2"/>
+<text x="86" y="439" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">L2: scaled to length 1 per head</text>
+<rect x="48" y="454" width="26" height="18" rx="2" fill="#ff8a65" stroke="#212121" stroke-width="1.2"/>
+<text x="86" y="467" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">σ: sigmoid, a dial 0 … 1 · c_w: fixed per head, its base window (1 … 8,192 ticks)</text>
+<rect x="48" y="482" width="26" height="18" rx="2" fill="#fff176" stroke="#212121" stroke-width="1.2"/>
+<text x="86" y="495" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">memory update and read (linear in S)</text>
+<rect x="48" y="510" width="26" height="18" rx="2" fill="#ffffff" stroke="#212121" stroke-width="1.2"/>
+<text x="86" y="523" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">(+) add</text>
+<rect x="48" y="540" width="64" height="46" fill="#ffffff" stroke="#212121" stroke-width="1.3"/>
+<path d="M 74,586 L 80,579 L 86,586" fill="none" stroke="#212121" stroke-width="1.1"/>
+<text x="57" y="553" font-size="10" text-anchor="start" font-weight="normal" fill="#212121">Q</text>
+<text x="103" y="553" font-size="10" text-anchor="end" font-weight="normal" fill="#212121">D</text>
+<text x="80" y="570" font-size="12" text-anchor="middle" font-weight="bold" fill="#212121"></text>
+<text x="80" y="535" font-size="9.5" text-anchor="middle" font-weight="normal" fill="#616161"></text>
+<text x="124" y="560" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">D flip-flop register, clocked every tick</text>
+<text x="124" y="576" font-size="11" text-anchor="start" font-weight="normal" fill="#616161">(S: reset at each document start)</text>
+<path d="M 48,608 L 80,608" fill="none" stroke="#212121" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="86" y="612" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">data / state path</text>
+<path d="M 250,608 L 282,608" fill="none" stroke="#757575" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arr)"/>
+<text x="288" y="612" font-size="12" text-anchor="start" font-weight="normal" fill="#212121">old state into the update</text>
 </g>
 </svg>

@@ -1385,6 +1385,69 @@ def draw_v536():
     open(a.out or f'docs/figures/vla_{NAME}.svg', 'w').write('\n'.join(out))
 
 
+def sizes_inset(x, y):
+    """v820 pane B: where 16 heads and 24x24 come from: the grid, one position's 1x1 output split into heads, one head's
+    memory, and the counts up to the whole state. 580 x 420 at (x, y)."""
+    def rect(x_, y_, w, h, fill, sw=1.0):
+        out.append(f'<rect x="{x_}" y="{y_}" width="{w}" height="{h}" fill="{fill}" stroke="{COL["ink"]}" '
+                   f'stroke-width="{sw}"/>')
+    out.append(f'<rect x="{x}" y="{y}" width="580" height="420" rx="8" fill="#fafafa" stroke="#bdbdbd"/>')
+    text(x + 18, y + 26, 'where the sizes come from (one block)', 14, anchor='start', weight='bold')
+    hl, hd = '#ffb74d', '#1565c0'
+    gx, gy, c = x + 18, y + 56, 16                      # the 7x7 grid, one position picked out
+    for r in range(7):
+        for q in range(7):
+            rect(gx + q * c, gy + r * c, c, c, hl if (r, q) == (3, 4) else '#ffffff', 0.7)
+    text(gx + 56, gy + 130, '7×7 grid: 49 positions', 10.5, fill=COL['soft'])
+    text(gx + 56, gy + 144, 'each gets its own cell', 10.5, fill=COL['soft'])
+    bx, by, bw, bh = x + 180, y + 74, 110, 26           # one position's 1,184 numbers
+    line([(gx + 4 * c + c, gy + 3 * c + c / 2), (bx - 6, by + bh / 2)])
+    text(bx, by - 10, "this position's 1×1 conv output: 1,184 numbers", 11, anchor='start')
+    for j, nm in enumerate('qkv'):
+        x0 = bx + j * (bw + 4)
+        rect(x0, by, bw, bh, '#bbdefb')
+        for t in range(1, 16):
+            out.append(f'<line x1="{x0 + t * bw / 16:.1f}" y1="{by}" x2="{x0 + t * bw / 16:.1f}" y2="{by + bh}" '
+                       f'stroke="#90a4ae" stroke-width="0.5"/>')
+        rect(x0, by, bw / 16, bh, hd)
+        text(x0 + bw / 2, by + bh + 15, f'{nm}: 16 heads × 24', 10.5)
+    for j, nm in enumerate('βα'):
+        x0 = bx + 3 * (bw + 4) + j * 22
+        rect(x0, by, 18, bh, COL['gate'])
+        text(x0 + 9, by + bh + 15, nm, 10.5)
+    text(bx, by + bh + 32, '= 384 + 384 + 384 + 16 + 16; the dark slices are head 1', 10.5, anchor='start',
+         fill=COL['soft'])
+    # head 1: its slices -> its 24x24 memory
+    hy = y + 190
+    for j, nm in enumerate(('k₁', 'v₁', 'q₁')):
+        rect(bx + 34 * j, hy, 10, 96, hd)
+        text(bx + 5 + 34 * j, hy + 112, nm, 11)
+    text(bx, hy - 8, 'head 1: 24 numbers each', 10.5, anchor='start', fill=COL['soft'])
+    line([(bx + 100, hy + 48), (bx + 140, hy + 48)])
+    rect(bx + 146, hy, 96, 96, COL['lmu'], 1.2)
+    for t in range(1, 24):                         # the 24x24 grid of the memory, faint
+        out.append(f'<line x1="{bx + 146 + 4 * t}" y1="{hy}" x2="{bx + 146 + 4 * t}" y2="{hy + 96}" stroke="#e0c84a" '
+                   'stroke-width="0.4"/>')
+        out.append(f'<line x1="{bx + 146}" y1="{hy + 4 * t}" x2="{bx + 242}" y2="{hy + 4 * t}" stroke="#e0c84a" '
+                   'stroke-width="0.4"/>')
+    text(bx + 194, hy + 112, 'S₁: 24 × 24', 11, weight='bold')
+    text(bx + 194, hy - 8, 'columns: key · rows: value', 10.5, fill=COL['soft'])
+    text(bx + 254, hy + 20, 'a 24-number key in,', 10.5, anchor='start', fill='#424242')
+    text(bx + 254, hy + 36, 'a 24-number value out:', 10.5, anchor='start', fill='#424242')
+    text(bx + 254, hy + 52, 'S₁ stores v₁ under k₁,', 10.5, anchor='start', fill='#424242')
+    text(bx + 254, hy + 68, 'S₁ q₁ reads 24 back', 10.5, anchor='start', fill='#424242')
+    # the 16 heads and the counts
+    ty = y + 340
+    for h in range(16):
+        rect(x + 18 + h * 13, ty, 10, 10, COL['lmu'], 0.7)
+    text(x + 236, ty + 9, '16 heads per position: each its own S, fed its own slices', 10.5,
+         anchor='start', fill='#424242')
+    text(x + 18, ty + 32, '16 × 576 = 9,216 numbers per position · × 49 positions = 451,584 per block · '
+         '× 7 blocks = 3,161,088', 10.5, anchor='start')
+    text(x + 18, ty + 50, "the whole state. The 16 heads' reads (24 each) join into 384, the 1×1 out's input.", 10.5,
+         anchor='start', fill='#424242')
+
+
 def v820_pane_b():
     """v820: pane B redrawn. Everything after the convs is per position (1x1 convs and the memories), so the block is
     drawn as the convs, then one memory cell, the same at each of the 49 positions: one 1x1 conv in (q, k, v and the
@@ -1449,7 +1512,10 @@ def v820_pane_b():
 
     MX, MY, MW, MH = 1000, 400, 500, 330   # the update and the read
     box(MX, MY, MW, MH, COL['lmu'], [], rx=10)
-    text(MX + MW / 2, MY + 30, 'each head: a 24×24 memory S, every tick', 15, weight='bold')
+    text(MX + MW / 2, MY + 30, 'each head h: its own 24×24 memory S, every tick', 15, weight='bold')
+    text(MX + MW / 2, MY + 48, 'q, k, v here: head h\'s 24 numbers of each; α, β: its one number of each', 11,
+         fill='#424242')
+    MY += 10
     steps = (('1  fade', 'S ← α · S', 'keep the share α, let the rest fade'),
              ('2  look up', 'r = S k', 'what the memory now returns for key k'),
              ('3  correct', 'S ← S + β (v − r) kᵀ', 'move that answer toward v, by β'),
@@ -1459,6 +1525,7 @@ def v820_pane_b():
         text(MX + 24, yy, a_, 14, anchor='start', weight='bold')
         text(MX + 150, yy, b_, 15, anchor='start')
         text(MX + 150, yy + 20, c_, 11.5, anchor='start', fill='#424242')
+    MY -= 10
     flop(MX + 218, MY + MH + 56, 'S', '16 × 24×24 = 9,216 per position')
     line([(MX + 330, MY + MH), (MX + 330, MY + MH + 79), (MX + 284, MY + MH + 79)])
     text(MX + 338, MY + MH + 40, 'S (t)', 10.5, anchor='start', fill=COL['soft'])
@@ -1469,7 +1536,7 @@ def v820_pane_b():
           (MX + 250, MY + MH + 104)], dash=True, color='#757575')
 
     line([(MX + MW, 565), (1560, 565)])
-    text(1530, 557, '384', 10.5, fill=COL['soft'])
+    text(1530, 557, '16 × 24', 10.5, fill=COL['soft'])
     box(1560, 490, 64, 150, COL['lin'], ['1×1 conv 384 → 256'], size=11, vertical=True)
     line([(1624, 565), (1800, 565), (1800, CY + 12)])
     text(1636, 555, 'the memory\'s answer', 11, anchor='start', fill=COL['soft'])
@@ -1479,7 +1546,8 @@ def v820_pane_b():
     text(X0 + 20, Y1 - 30, 'training runs a window\'s 256 ticks at once (a chunked scan, exact); the chip runs one tick at a '
          'time and gets the same result.', 12, anchor='start', fill='#424242')
 
-    legend(30, 420, [(COL['cnn'], False, 'conv 3×3 + ReLU (no BatchNorm)'),
+    sizes_inset(30, 650)
+    legend(30, 322, [(COL['cnn'], False, 'conv 3×3 + ReLU (no BatchNorm)'),
                      (COL['lin'], False, 'conv 1×1 (a matrix applied at each position)'),
                      (COL['norm'], False, 'L2: scaled to length 1 per head'),
                      (COL['gate'], False, 'σ: sigmoid, a dial 0 … 1 · c_w: fixed per head, its base window (1 … 8,192 ticks)'),
