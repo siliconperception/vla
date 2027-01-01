@@ -629,6 +629,19 @@ parser.add_argument('--cd_gate_z', default=False, action=argparse.BooleanOptiona
                          'that want shorter sit there with sigmoid(g) ~ 1 and no gradient (v811: 35 of 112 heads); with '
                          'e^z the window w e^-z / (2 sigmoid(g)) reaches any length, smoothly (nothing clipped). Not with '
                          '--cd_ceil, --cd_band or --cd_tau. Restored by --load; can be given to a trained model')
+parser.add_argument('--cd_mem', default='delta', choices=('delta', 'acc', 'tern'),
+                    help='--convdelta: the memory at each grid position. delta: the gated delta-rule memories '
+                         '(--cd_heads x --cd_dim). acc: an accumulator: each of --cd_heads heads projects the '
+                         'position\'s u (C) with its own 1x1 conv C -> C (no bias) and adds it to its state, s_h += W_h u; '
+                         'the block adds the heads\' mean state to u (x\' = u + mean_h s_h, this tick\'s write '
+                         'included). No decay, no gates, no read-out conv; a document start zeroes it. The mean is '
+                         'all that is read, so the state kept is mean_h s_h (C per position) and the heads act as one '
+                         'matrix, mean_h W_h. W_h start at --cd_out_init x the default init. tern: a ternary register per head: '
+                         'z_h = w_h . u (C -> 1), t_h = sign(z_h) in {-1, 0, +1}, s_h <- t_h s_h (s_h +1 at each document '
+                         'start; 0 stays 0), and the block adds mean_h(v_h s_h), v_h a learned C-vector per head (x\' = u + '
+                         'V s / H, this tick\'s s). The sign is exact forward; backward it passes tanh\'(z_h) (a smooth '
+                         'surrogate). H = --cd_heads; state H trits per position (stored as 1 - s, so a zeroed state is +1); '
+                         'w_h the default init, v_h --cd_out_init x the default init. Restored by --load')
 parser.add_argument('--cd_gate_sig', default=False, action=argparse.BooleanOptionalAction,
                     help='--convdelta: the forget gate as a plain sigmoid, like the write gate: a = sigmoid(g + c_h), '
                          'log a = logsigmoid(g + c_h), the keep fraction anywhere in (0, 1): no floor, no ceiling. c_h = '
@@ -1587,7 +1600,7 @@ _ARCH_ARGS = ('context', 'n_hidden', 'c_context', 'depth', 'kernel', 'tokenizer'
               'cd_convs', 'cd_fw', 'cd_fw_kernel', 'cd_fw_dk', 'cd_neg', 'cd_band', 'cd_gamma', 'cd_stem', 'cd_delta_first', 'grid_conv1d', 'cd_recur',
               'cd_no_res', 'cd_no_cat', 'cd_no_gp', 'cd_mem_res', 'cd_mix_out', 'cd_mix_ch', 'cd_no_bn', 'cd_tau', 'cd_beta',
               'cd_qkv_conv', 'dec_relu', 'dec_bn', 'cd_ceil', 'cd_act', 'cd_tau_cap', 'dec_pool', 'cd_vec',
-              'cd_fixed_windows', 'cd_gate_z', 'cd_gate_sig')
+              'cd_fixed_windows', 'cd_gate_z', 'cd_gate_sig', 'cd_mem')
 # architecture switches that can be loaded onto a trained model: when given on the command line,
 # the given value wins over the checkpoint's
 _ARCH_SWITCHES = ('word_vocab', 'cd_neg', 'cd_band', 'cd_gamma', 'cd_taps', 'grid_hist', 'grid_spiral', 'convdelta', 'cd_tau',
@@ -2551,8 +2564,10 @@ class ConvDeltaBlock(nn.Module):
     def __init__(self, C, H, d, taps, S, bn_momentum=0.1, n_convs=2, fw=0, fw_chunk=2, fw_kernel=0, fw_dk=64,
                  neg=False, band=0.0, gamma=False, delta_first=False, recur=False, no_res=False,
                  mem_res=False, mix_out=False, mix_ch=0, no_bn=False, tau=None, qkv_conv=None, ceil=False, act='relu',
-                 beta=None, gate_z=False, gate_sig=False):
+                 beta=None, gate_z=False, gate_sig=False, mem='delta'):
         super().__init__()
+        self.acc = mem == 'acc'                # --cd_mem acc: the accumulator memory (see _acc_seq)
+        self.tern = mem == 'tern'              # --cd_mem tern: the ternary sign registers (see _tern_seq)
         self.res = not no_res                  # --cd_no_res: no residual adds around the convs ...
         self.mem_res = self.res or bool(mem_res)   # ... nor (unless --cd_mem_res) around the memory
         if no_res and recur:
@@ -2612,6 +2627,28 @@ class ConvDeltaBlock(nn.Module):
                     m.bias.zero_()
             wf = torch.logspace(math.log10(16), math.log10(1024), self.fw) if self.fw > 1 else torch.tensor([64.0])
             self.fw_lam = nn.Parameter(-torch.log(wf))
+        if self.acc or self.tern:    # the delta memory's modules not built
+            if taps or recur or delta_first or self.fw or qkv_conv or not self.mem_res:
+                raise SystemExit(f'--cd_mem {mem}: not with --cd_taps, --cd_recur, --cd_delta_first, --cd_fw, '
+                                 '--cd_qkv_conv or without the residual (--cd_mem_res)')
+            if self.acc:             # H projections C -> C, one per head
+                self.accw = nn.Parameter(torch.empty(H, C, C))
+                with torch.no_grad():
+                    for h in range(H):   # a 1x1 conv's default init (uniform, 1 / sqrt(C)), x --cd_out_init
+                        nn.init.kaiming_uniform_(self.accw[h], a=math.sqrt(5))
+                    self.accw.mul_(getattr(args, 'cd_out_init', 0) or 1.0)
+            else:                    # tern: w_h (C -> 1) per head, the rows of tw; v_h (1 -> C), the columns of tv
+                self.tw = nn.Parameter(torch.empty(H, C))
+                self.tv = nn.Parameter(torch.empty(C, H))
+                with torch.no_grad():
+                    nn.init.kaiming_uniform_(self.tw, a=math.sqrt(5))          # uniform, 1 / sqrt(C)
+                    nn.init.kaiming_uniform_(self.tv, a=math.sqrt(5))          # uniform, 1 / sqrt(H)
+                    self.tv.mul_(getattr(args, 'cd_out_init', 0) or 1.0)
+            self.qc_s, self.qc_t, self.sig, self.stats = 0, 0, False, None
+            self.mem_acc, self.mem_n, self.sat_acc = None, 0, None
+            self.band, self.ceil, self.tau, self.tau_c, self.beta_c, self.zgate, self.neg = 0.0, False, None, None, None, None, None
+            self.lam = nn.Parameter(torch.zeros(H), requires_grad=False)   # (unused: keeps the window code's loops working)
+            return
         self.qkv = nn.Conv2d(C, 3 * H * d, 1)
         # --cd_qkv_conv SxSxT: qkv += depthwise (S x S over the grid, T causal taps over ticks) conv of
         # the last T ticks' qkv; zero at the start. self.qc: an nn.Conv3d over (ticks, grid), depthwise
@@ -2699,7 +2736,11 @@ class ConvDeltaBlock(nn.Module):
     @property
     def state_ch(self):
         """State channels per grid position: the memories, the FIFO of past RMS(x), (--cd_recur) the
-        last tick's u, the conv memories."""
+        last tick's u, the conv memories. (--cd_mem acc: the heads' mean state, C.)"""
+        if self.acc:
+            return self.C
+        if self.tern:                # (--cd_mem tern: H trits, stored as 1 - s)
+            return self.H
         return (self.H * self.d * self.d + max(self.taps - 1, 0) * self.C + self.C * self.recur + self.fw_ch
                 + self.qc_ch)
 
@@ -2920,6 +2961,55 @@ class ConvDeltaBlock(nn.Module):
         coef = args.tau_pl / max(1, int(args.convdelta or 1))         # the blocks' mean
         return _TauPL.apply(loga, coef, shape, stride, self._pl_z)
 
+    def _acc_proj(self, u):
+        """--cd_mem acc: this tick's write, the heads' mean projection mean_h(W_h u) = (mean_h W_h) u, fp32."""
+        return F.conv2d(u.float(), self.accw.mean(0)[:, :, None, None])
+
+    def _acc_seq(self, u, st, reset, B, T):
+        """--cd_mem acc over a window: u [B*T, C, S, S], st [B, C, S, S] (the mean state entering tick 0), reset
+        [B, T] -> (x' = u + s_t [B, T, C, S, S], s after the last tick). s_t = s_{t-1} + p_t, zero entering a
+        tick that starts a document: a cumulative sum restarted at each reset."""
+        C, S = self.C, self.S
+        p = self._acc_proj(u).view(B, T, C, S, S)
+        cs = torch.cumsum(p, 1)                                           # inclusive
+        t_ = torch.arange(T, device=u.device)
+        last = torch.cummax(torch.where(reset, t_, -1), 1).values          # the latest reset at or before t, -1 none
+        ex = cs - p                                                       # exclusive: the sum before tick t
+        base = torch.gather(ex, 1, last.clamp_min(0)[:, :, None, None, None].expand_as(ex))
+        s = torch.where((last >= 0)[:, :, None, None, None], cs - base, cs + st.float()[:, None])
+        x = u.view(B, T, C, S, S) + s.to(u.dtype)
+        return x, s[:, -1].to(st.dtype)
+
+    def _tern_out(self, s):
+        """--cd_mem tern: the heads' mean read-out, mean_h v_h s_h = V s / H: s [M, H, S, S] -> [M, C, S, S]."""
+        return F.conv2d(s, self.tv[:, :, None, None]) / self.H
+
+    def _tern_seq(self, u, st, reset, B, T):
+        """--cd_mem tern over a window: u [B*T, C, S, S], st [B, H, S, S] (1 - s entering tick 0), reset [B, T] ->
+        (x' [B, T, C, S, S], 1 - s after the last tick). s_t = sign(z_t) s_{t-1}, +1 entering a document's first tick:
+        a cumulative product restarted at each reset. The signs' +-1 part as a cumprod (exact: every factor is +-1),
+        the segment's product divided by its part before the reset (so no gradient crosses a reset); a zero sign
+        (z exactly 0) zeroes the rest of its segment, counted apart. Forward exact, backward tanh'(z)."""
+        H, S = self.H, self.S
+        z = F.conv2d(u.float(), self.tw[:, :, None, None]).view(B, T, H, S, S)
+        zero = z == 0
+        th = torch.tanh(z)
+        a = th + (torch.where(zero, torch.ones_like(z), torch.sign(z)) - th).detach()   # +-1 forward, tanh' backward
+        A = torch.cumprod(a, 1)
+        exA = torch.cat([torch.ones_like(A[:, :1]), A[:, :-1]], 1)                     # the product before tick t
+        t_ = torch.arange(T, device=u.device)
+        last = torch.cummax(torch.where(reset, t_, -1), 1).values                     # latest reset at or before t
+        idx = last.clamp_min(0)[:, :, None, None, None].expand_as(A)
+        seg = A / torch.gather(exA, 1, idx)                                           # product since that reset
+        zc = torch.cumsum(zero.to(torch.int32), 1)
+        zseg = zc - torch.gather(zc - zero.to(torch.int32), 1, idx)                  # zeros since that reset
+        had = (last >= 0)[:, :, None, None, None]
+        s0 = (1 - st.float())[:, None]                                                # the state entering tick 0
+        s = torch.where(had, seg * (zseg == 0), A * s0 * (zc == 0))
+        o = self._tern_out(s.flatten(0, 1))
+        x = u.view(B, T, *u.shape[1:]) + o.view(B, T, -1, S, S).to(u.dtype)
+        return x, (1 - s[:, -1]).to(st.dtype)
+
     def _read_out(self, o, M):
         """o [M, P, H (+ F), d] -> the block's addend [M, C, S, S]."""
         return self.out(o.permute(0, 2, 3, 1).reshape(M, -1, self.S, self.S))
@@ -2927,6 +3017,15 @@ class ConvDeltaBlock(nn.Module):
     def step(self, x, st):
         """One tick: x [B, C, S, S], st [B, state_ch, S, S] -> (x', st')."""
         B, P, H, d, C = x.shape[0], self.S * self.S, self.H, self.d, self.C
+        if self.acc:                 # --cd_mem acc: s += mean_h(W_h) u, x' = u + s
+            u = self._mixed(x)
+            s = st + self._acc_proj(u)
+            return u + s.to(u.dtype), s
+        if self.tern:                # --cd_mem tern: s <- sign(w . u) s, x' = u + V s / H
+            u = self._mixed(x)
+            z = F.conv2d(u.float(), self.tw[:, :, None, None])
+            s = (1 - st.float()) * torch.sign(z)
+            return u + self._tern_out(s).to(u.dtype), (1 - s).to(st.dtype)
         nm = H * d * d
         Sm = st[:, :nm].reshape(B, H, d, d, P).permute(0, 4, 1, 2, 3)      # [B, P, H, dv, dk]
         if self.taps:
@@ -3054,6 +3153,10 @@ class ConvDeltaBlock(nn.Module):
             u = (x + y).flatten(0, 1)
         if not self.delta_first and not self.recur:
             u = self._mixed(u)
+        if self.acc:                 # --cd_mem acc
+            return self._acc_seq(u, st, reset, B, T)
+        if self.tern:                # --cd_mem tern
+            return self._tern_seq(u, st, reset, B, T)
         x, ST, SfT = self._memory(u, st, reset, B, T, chunk)
         if self.delta_first:
             x = self._mixed(x)
@@ -3758,7 +3861,7 @@ class VLAModel(nn.Module, _HubMixin):
                  cd_convs=2, cd_fw=0, cd_fw_chunk=2, cd_fw_kernel=0, cd_fw_dk=64, cd_neg=False, cd_band=0.0, cd_gamma=False,
                  cd_stem=0, cd_delta_first=False, grid_conv1d=0,
                  cd_recur=False, cd_no_res=False, cd_no_cat=False, cd_no_gp=False, cd_mem_res=False, cd_mix_out=False, cd_mix_ch=0, cd_no_bn=False, cd_tau=None, cd_qkv_conv=None, cd_ceil=False, cd_act='relu', cd_vec=False,
-                 cd_beta=None, cd_gate_z=False, cd_gate_sig=False):
+                 cd_beta=None, cd_gate_z=False, cd_gate_sig=False, cd_mem='delta'):
         super().__init__()
         self.cd_vec = bool(cd_vec)   # --cd_vec: the blocks pass one token vector, not the feature map
         from transformers import AutoModelForCausalLM
@@ -3965,7 +4068,7 @@ class VLAModel(nn.Module, _HubMixin):
                                                 _block_taus(cd_tau, int(convdelta), int(cd_heads))[i], cd_qkv_conv,
                                                 bool(cd_ceil), str(cd_act or 'relu'),
                                                 _block_taus(cd_beta, int(convdelta), int(cd_heads), '--cd_beta')[i],
-                                                bool(cd_gate_z), bool(cd_gate_sig))
+                                                bool(cd_gate_z), bool(cd_gate_sig), mem=str(cd_mem or 'delta'))
                                  for i in range(int(convdelta)))
                    if convdelta else None)
         self.cd_chunk, self.cd_ckpt = int(cd_chunk), False   # cd_ckpt: checkpoint each block (seq)
@@ -5515,7 +5618,7 @@ model = VLAModel(S=args.context, n_hidden=args.n_hidden, c_context=args.c_contex
                  grid_hist=args.grid_hist, grid_spiral=args.grid_spiral, grid_rings=args.grid_rings, cd_convs=args.cd_convs, cd_fw=args.cd_fw, cd_fw_chunk=args.cd_fw_chunk,
                  cd_fw_kernel=args.cd_fw_kernel, cd_fw_dk=args.cd_fw_dk, cd_neg=args.cd_neg, cd_band=args.cd_band, cd_gamma=args.cd_gamma,
                  cd_stem=args.cd_stem, cd_delta_first=args.cd_delta_first,
-                 grid_conv1d=args.grid_conv1d, cd_recur=args.cd_recur, cd_no_res=args.cd_no_res, cd_no_cat=args.cd_no_cat, cd_no_gp=args.cd_no_gp, cd_mem_res=args.cd_mem_res, cd_mix_out=args.cd_mix_out, cd_mix_ch=args.cd_mix_ch, cd_no_bn=args.cd_no_bn, cd_chunk=args.cd_chunk, cd_tau=args.cd_tau, cd_qkv_conv=args.cd_qkv_conv, cd_ceil=args.cd_ceil, cd_act=args.cd_act, cd_beta=args.cd_beta, cd_gate_z=args.cd_gate_z, cd_gate_sig=args.cd_gate_sig,
+                 grid_conv1d=args.grid_conv1d, cd_recur=args.cd_recur, cd_no_res=args.cd_no_res, cd_no_cat=args.cd_no_cat, cd_no_gp=args.cd_no_gp, cd_mem_res=args.cd_mem_res, cd_mix_out=args.cd_mix_out, cd_mix_ch=args.cd_mix_ch, cd_no_bn=args.cd_no_bn, cd_chunk=args.cd_chunk, cd_tau=args.cd_tau, cd_qkv_conv=args.cd_qkv_conv, cd_ceil=args.cd_ceil, cd_act=args.cd_act, cd_beta=args.cd_beta, cd_gate_z=args.cd_gate_z, cd_gate_sig=args.cd_gate_sig, cd_mem=args.cd_mem,
                  cd_vec=args.cd_vec,
                  up_windows=[float(w) for w in str(args.up_ema).split(',') if w.strip()] if args.up_ema else None)
 _VOCAB_KEYS = ('tok_embed.weight', 'text_dec.lmhead.weight')
@@ -6143,6 +6246,13 @@ def _memory_summary(model):
         mem, fifo, heads = mem + m_, fifo + q_, heads + b.H
         other += P * b.state_ch - m_ - q_
     b = model.cd[0]
+    if b.tern:                       # --cd_mem tern
+        return [f'MEMARCH {len(model.cd)} blocks x {P} positions ({model.S}x{model.S}): ternary sign registers, {b.H} '
+                f'heads (s <- sign(w . u) s, read as mean_h v_h s_h); state {total:,} trits, +1 at each document start']
+    if b.acc:                        # --cd_mem acc
+        return [f'MEMARCH {len(model.cd)} blocks x {P} positions ({model.S}x{model.S}): accumulators, {b.H} heads of '
+                f'{b.C} (s_h += W_h u, read as their mean: kept as one {b.C}-vector per position); state {total:,} '
+                f'values ({total * 4 / 2**20:.2f} MiB at fp32), no decay, zeroed at each document start']
     out = [f'MEMARCH {len(model.cd)} blocks x {P} positions ({model.S}x{model.S}) x {b.H} heads = '
            f'{len(model.cd) * P * b.H:,} memories of {b.d}x{b.d}: {mem:,} values '
            f'({mem // len(model.cd):,} per block), each holding up to {b.d} orthogonal key->value pairs '
