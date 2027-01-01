@@ -637,8 +637,8 @@ parser.add_argument('--cd_mem', default='delta', choices=('delta', 'acc', 'tern'
                          'included). No decay, no gates, no read-out conv; a document start zeroes it. The mean is '
                          'all that is read, so the state kept is mean_h s_h (C per position) and the heads act as one '
                          'matrix, mean_h W_h. W_h start at --cd_out_init x the default init. tern: a ternary register per head: '
-                         'z_h = w_h . u (C -> 1), t_h = sign(z_h) in {-1, 0, +1}, s_h <- t_h s_h (s_h +1 at each document '
-                         'start; 0 stays 0), and the block adds mean_h(v_h s_h), v_h a learned C-vector per head (x\' = u + '
+                         'z_h = w_h . u (C -> 1), t_h = -1 if z_h < 0 else +1 (zero counts as positive), s_h <- t_h s_h '
+                         '(s_h +1 at each document start, so s_h is always +-1: a binary register), and the block adds mean_h(v_h s_h), v_h a learned C-vector per head (x\' = u + '
                          'V s / H, this tick\'s s). The sign is exact forward; backward it passes tanh\'(z_h) (a smooth '
                          'surrogate). H = --cd_heads; state H trits per position (stored as 1 - s, so a zeroed state is +1); '
                          'w_h the default init, v_h --cd_out_init x the default init. Restored by --load')
@@ -2980,6 +2980,22 @@ class ConvDeltaBlock(nn.Module):
         x = u.view(B, T, C, S, S) + s.to(u.dtype)
         return x, s[:, -1].to(st.dtype)
 
+    def _tern_stats(self, z, s):
+        """--cd_mem tern, training: accumulate per head, weighted by rows, for the MEM lines: the flip rate (share of
+        ticks with t = -1, the register toggling), the share of the state at -1, the share of |z| < 1 (where tanh' >
+        0.42: the surrogate's gradient), and a sample of |z|; self.stats = this window's [flip, state -1] per head."""
+        n = z.shape[0]
+        zf = z.transpose(1, 2).flatten(2)                                            # [B, H, T*P] -> per head
+        flip = (zf < 0).float().mean((0, 2))
+        neg = (s < 0).float().transpose(1, 2).flatten(2).mean((0, 2))
+        near = (zf.abs() < 1).float().mean((0, 2))
+        zs = zf[:, :, ::max(1, zf.shape[2] // 64)].abs().transpose(0, 1).flatten(1)    # [H, samples]
+        zmed = zs.median(1).values
+        acc = torch.stack([flip, neg, near, zmed]) * n
+        self.stats = torch.stack([flip, neg])
+        self.mem_acc = acc if self.mem_acc is None else self.mem_acc + acc
+        self.mem_n += n
+
     def _tern_out(self, s):
         """--cd_mem tern: the heads' mean read-out, mean_h v_h s_h = V s / H: s [M, H, S, S] -> [M, C, S, S]."""
         return F.conv2d(s, self.tv[:, :, None, None]) / self.H
@@ -2987,25 +3003,24 @@ class ConvDeltaBlock(nn.Module):
     def _tern_seq(self, u, st, reset, B, T):
         """--cd_mem tern over a window: u [B*T, C, S, S], st [B, H, S, S] (1 - s entering tick 0), reset [B, T] ->
         (x' [B, T, C, S, S], 1 - s after the last tick). s_t = sign(z_t) s_{t-1}, +1 entering a document's first tick:
-        a cumulative product restarted at each reset. The signs' +-1 part as a cumprod (exact: every factor is +-1),
-        the segment's product divided by its part before the reset (so no gradient crosses a reset); a zero sign
-        (z exactly 0) zeroes the rest of its segment, counted apart. Forward exact, backward tanh'(z)."""
+        a cumulative product restarted at each reset, t = -1 if z < 0 else +1 (zero positive). As a cumprod (exact:
+        every factor is +-1), the segment's product divided by its part before the reset (so no gradient crosses a
+        reset). Forward exact, backward tanh'(z). Training: the statistics for the MEM lines and the STEP line's flip."""
         H, S = self.H, self.S
         z = F.conv2d(u.float(), self.tw[:, :, None, None]).view(B, T, H, S, S)
-        zero = z == 0
         th = torch.tanh(z)
-        a = th + (torch.where(zero, torch.ones_like(z), torch.sign(z)) - th).detach()   # +-1 forward, tanh' backward
+        a = th + (torch.where(z < 0, -1.0, 1.0) - th).detach()                       # +-1 forward, tanh' backward
         A = torch.cumprod(a, 1)
         exA = torch.cat([torch.ones_like(A[:, :1]), A[:, :-1]], 1)                     # the product before tick t
         t_ = torch.arange(T, device=u.device)
         last = torch.cummax(torch.where(reset, t_, -1), 1).values                     # latest reset at or before t
         idx = last.clamp_min(0)[:, :, None, None, None].expand_as(A)
         seg = A / torch.gather(exA, 1, idx)                                           # product since that reset
-        zc = torch.cumsum(zero.to(torch.int32), 1)
-        zseg = zc - torch.gather(zc - zero.to(torch.int32), 1, idx)                  # zeros since that reset
         had = (last >= 0)[:, :, None, None, None]
         s0 = (1 - st.float())[:, None]                                                # the state entering tick 0
-        s = torch.where(had, seg * (zseg == 0), A * s0 * (zc == 0))
+        s = torch.where(had, seg, A * s0)
+        if self.training:
+            self._tern_stats(z.detach(), s.detach())
         o = self._tern_out(s.flatten(0, 1))
         x = u.view(B, T, *u.shape[1:]) + o.view(B, T, -1, S, S).to(u.dtype)
         return x, (1 - s[:, -1]).to(st.dtype)
@@ -3024,7 +3039,7 @@ class ConvDeltaBlock(nn.Module):
         if self.tern:                # --cd_mem tern: s <- sign(w . u) s, x' = u + V s / H
             u = self._mixed(x)
             z = F.conv2d(u.float(), self.tw[:, :, None, None])
-            s = (1 - st.float()) * torch.sign(z)
+            s = (1 - st.float()) * torch.where(z < 0, -1.0, 1.0)
             return u + self._tern_out(s).to(u.dtype), (1 - s).to(st.dtype)
         nm = H * d * d
         Sm = st[:, :nm].reshape(B, H, d, d, P).permute(0, 4, 1, 2, 3)      # [B, P, H, dv, dk]
@@ -6159,6 +6174,23 @@ def _model_graph(model):
             r = dict(r, op=f'identity: the {r["inp"]} channels are the byte logits (a fixed '
                            f'{model.vocab}x{model.vocab} identity, no trained weights)', tr=0, fr=0)
         out.append(r)
+        mt = re.match(r'cd\.(\d+)\.mix\.(\d+)$', r['name']) if cd is not None else None
+        if mt and cd[int(mt.group(1))].tern and int(mt.group(2)) == len(cd[int(mt.group(1))].mix) - 1:
+            b, i_ = cd[int(mt.group(1))], mt.group(1)   # --cd_mem tern: the registers after the convs (u = x + convs)
+            C, P_ = b.C, f'{model.S}x{model.S}'
+            out.append(dict(name=f"cd.{i_} u = x + convs", op='Add (residual)', inp=r['out'], out=r['out'], tr=0, fr=0))
+            out.append(dict(name=f'cd.{i_} (sign proj) z = W u', op=f'{b.H} heads, each w_h . u: a 1x1 conv {C} -> {b.H}, '
+                            f'no bias (matrix-vector per position)', inp=f'{C}x{P_}', out=f'{b.H}x{P_}',
+                            tr=b.tw.numel(), fr=0))
+            out.append(dict(name=f'cd.{i_} (sign register) <- S[t-1]',
+                            op=f't = -1 if z < 0 else +1 (compare, elementwise); s = s[t-1] x t (sign flip, elementwise; '
+                               f'+1 at each document start); {b.H} bits per position. Training: forward exact, '
+                               f'backward tanh\'(z)', inp=f'{b.H}x{P_}', out=f'{b.H}x{P_}', tr=0, fr=0))
+            out.append(dict(name=f'cd.{i_} (read) mean_h v_h s_h', op=f'V s / {b.H}: a 1x1 conv {b.H} -> {C}, no bias '
+                            f'(each head\'s learned {C}-vector x its bit, averaged over the heads)',
+                            inp=f'{b.H}x{P_}', out=f'{C}x{P_}', tr=b.tv.numel(), fr=0))
+            out.append(dict(name=f"cd.{i_} x' = u + read", op='Add (residual)', inp=f'{C}x{P_}', out=f'{C}x{P_}',
+                            tr=0, fr=0))
         if mb and mb.group(2) == 'out' and cd[int(mb.group(1))].mem_res:   # the skip around the memory
             out.append(dict(name=f"cd.{mb.group(1)} x' = u + out", op='Add (residual)', inp=r['out'],
                             out=r['out'], tr=0, fr=0))
@@ -6247,8 +6279,9 @@ def _memory_summary(model):
         other += P * b.state_ch - m_ - q_
     b = model.cd[0]
     if b.tern:                       # --cd_mem tern
-        return [f'MEMARCH {len(model.cd)} blocks x {P} positions ({model.S}x{model.S}): ternary sign registers, {b.H} '
-                f'heads (s <- sign(w . u) s, read as mean_h v_h s_h); state {total:,} trits, +1 at each document start']
+        return [f'MEMARCH {len(model.cd)} blocks x {P} positions ({model.S}x{model.S}): binary sign registers, {b.H} '
+                f'heads (s <- s x (-1 if w . u < 0 else +1), read as mean_h v_h s_h); state {total:,} bits, +1 at each '
+                f'document start']
     if b.acc:                        # --cd_mem acc
         return [f'MEMARCH {len(model.cd)} blocks x {P} positions ({model.S}x{model.S}): accumulators, {b.H} heads of '
                 f'{b.C} (s_h += W_h u, read as their mean: kept as one {b.C}-vector per position); state {total:,} '
@@ -8847,6 +8880,23 @@ def _mem_lines(step):
     if model.cd is None or model.cd[0].stats is None:
         return
     dff, off, fits = model.dff, 0, []
+    if model.cd[0].tern:             # --cd_mem tern: one line per block, the heads summarized
+        for bi, b in enumerate(model.cd):
+            if b.mem_acc is None:
+                continue
+            a = (b.mem_acc / max(1, b.mem_n)).float()
+            b.mem_acc, b.mem_n = None, 0
+            fl, ng, nr, zm = a
+            q = torch.tensor([0.1, 0.5, 0.9])
+            fq, zq = torch.quantile(fl, q).tolist(), torch.quantile(zm, q).tolist()
+            vn = b.tv.detach().float().norm(dim=0)                                  # |v_h| per head
+            vq = torch.quantile(vn, q).tolist()
+            _emit(f'MEM step {step:10} block {bi:2} tern {b.H} heads: flip% p10/50/90 '
+                  + '/'.join(f'{100 * x:.2f}' for x in fq)
+                  + f' still {int((fl < 0.001).sum())} always {int((fl > 0.999).sum())}'
+                  + f' s=-1% {100 * ng.mean().item():.1f} |z| p10/50/90 ' + '/'.join(f'{x:.3g}' for x in zq)
+                  + f' |z|<1 % {100 * nr.mean().item():.1f} |v| p10/50/90 ' + '/'.join(f'{x:.3g}' for x in vq))
+        return
     for bi, b in enumerate(model.cd):
         nm = b.H * b.d * b.d
         Sv = None
@@ -11646,6 +11696,9 @@ try:
                 # briefly the harmonic mean (bbab1ad: ruled by the shortest heads, flat). beta, the mean write
                 # strength
                 _st = torch.stack([b.stats for b in model.cd])
+            if model.cd is not None and model.cd[0].stats is not None and model.cd[0].tern:   # --cd_mem tern
+                line += ' flip {:6.4f}'.format(_st[:, 0].mean().item())   # the share of ticks a register toggles
+            elif model.cd is not None and model.cd[0].stats is not None:
                 _gm = math.exp(min(_st[:, 0].mean().item(), 700.0))
                 line += ' tau {} beta {:6.4f}'.format(f'{_gm:8.1f}' if _gm < 1e7 else f'{_gm:8.2e}',   # plain: parsers
                                                      _st[:, 1].mean().item())
